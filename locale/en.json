@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Updater",
+    "description": "A sidebar updater entry: every time you open it, it checks all installed plugins and plugin sources and updates them silently. Any failing step leaves a red dot in the sidebar and names the stage, target, and raw diagnostic in the panel."
+  }
+}

@@ -1,0 +1,7 @@
+- insert:
+    - id: updater
+      name: 'dsh-panel-updater'
+      config:
+        autoUpdate: true
+        intervalMinutes: 120
+
