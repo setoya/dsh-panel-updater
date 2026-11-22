@@ -1,11 +1,19 @@
 {
   "name": "dsh-panel-updater",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Sidebar updater for DeepSeek Harness: checks every installed plugin and plugin source, updates silently, reports dependency and extension problems with one-click repairs, and carries the whole setup to another device as a sync code.",
   "type": "module",
   "license": "MIT",
   "icon": "./icon.svg",
   "main": "lib/index.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/setoya/dsh-panel-updater.git"
+  },
+  "homepage": "https://github.com/setoya/dsh-panel-updater#readme",
+  "bugs": {
+    "url": "https://github.com/setoya/dsh-panel-updater/issues"
+  },
   "keywords": [
     "deepseek-harness",
     "dsh",
