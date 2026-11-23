@@ -176,6 +176,8 @@ window.__ModuleLoader__.load({
         'pick.noRemote': '无远程源 · 需手动拷贝',
         'pick.agent': '代安装',
         'pick.agentHint': '复制一条给 DeepSeek 的指令，让它在目标设备上安装这个非云端插件。',
+        'error.unauthorized': '会话认证失败：请从 DSH 窗口重新打开面板并刷新页面。更新器只接受已登录的浏览器会话。',
+        'error.sessionUnavailable': 'DSH 会话服务不可用，更新器已拒绝本次请求（HTTP 503）。',
         'sync.export': '导出配置',
         'sync.import': '导入配置',
         'sync.exported': '已导出到：{path}',
@@ -386,6 +388,8 @@ window.__ModuleLoader__.load({
         'pick.noRemote': 'no remote source · copy manually',
         'pick.agent': 'Install for me',
         'pick.agentHint': 'Copy an instruction that lets DeepSeek install this non-registry plugin on the target device.',
+        'error.unauthorized': 'Session authentication failed: reopen the panel from the DSH window and reload. The updater only accepts a signed-in browser session.',
+        'error.sessionUnavailable': 'The DSH session service is unavailable, so the updater refused this request (HTTP 503).',
         'sync.export': 'Export setup',
         'sync.import': 'Import setup',
         'sync.exported': 'Exported to: {path}',
@@ -678,7 +682,17 @@ window.__ModuleLoader__.load({
       emit();
     };
 
-    const describe = (error) => (error instanceof Error ? error.message : text(error));
+    /**
+     * Turn one failure into something the panel can show. A rejected session is
+     * the one error a user can act on, and the Host's own wording ("unauthenticated
+     * session") is English and technical, so it is mapped here.
+     */
+    const describe = (error) => {
+      const status = error && error.status;
+      if (status === 401) return translate('error.unauthorized');
+      if (status === 503) return translate('error.sessionUnavailable');
+      return error instanceof Error ? error.message : text(error);
+    };
 
     /** POST one JSON document and return the parsed answer. */
     const postJson = async (url, payload) => {
@@ -691,7 +705,11 @@ window.__ModuleLoader__.load({
           };
       const response = await fetch(url, init);
       const body = await response.json();
-      if (!response.ok || !body?.ok) throw new Error(text(body?.error) || `HTTP ${response.status}`);
+      if (!response.ok || !body?.ok) {
+        const failure = new Error(text(body?.error) || `HTTP ${response.status}`);
+        failure.status = response.status;
+        throw failure;
+      }
       return body;
     };
 
@@ -700,7 +718,11 @@ window.__ModuleLoader__.load({
       try {
         const response = await fetch(STATUS_URL, { headers: { accept: 'application/json' } });
         const body = await response.json();
-        if (!response.ok || !body?.ok) throw new Error(text(body?.error) || `HTTP ${response.status}`);
+        if (!response.ok || !body?.ok) {
+          const failure = new Error(text(body?.error) || `HTTP ${response.status}`);
+          failure.status = response.status;
+          throw failure;
+        }
         const clear = store.errorSource === 'status' ? { error: null, errorSource: null } : {};
         commit({
           report: body.report,
