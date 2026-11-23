@@ -94,6 +94,7 @@ dsh plugin add dsh-panel-updater
 - **每个接口都要求 DSH 的浏览器会话**：通过 `ctx.connection.admit` 校验签名 cookie、Host 与 Origin，未登录请求返回 `401`，跨站或被 DNS rebinding 的 Host 返回 `403`，不做「只查回环地址」的放行
 - **没有回环兜底**：回环地址只证明请求来自本机，而 rebinding 页面、本机恶意进程、跨站请求同样来自本机，所以当前 profile 若没有 `connection` 服务，接口一律返回 `503`，不提供任何未认证的通道
 - 只访问 npm registry 与你配置的插件源索引，没有任何统计上报
+- **打开目录只允许三处**：当前 profile、DSH home、以及本机 `file:` 安装的插件目录；网络共享路径（`\\host\share`）一律拒绝，避免把本机凭据交给远程主机
 - 同步码只在你自己的设备之间传递，**不经过任何服务器**
 - 账号快照写在本机 profile 目录，不上传
 
