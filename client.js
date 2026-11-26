@@ -250,6 +250,7 @@ window.__ModuleLoader__.load({
         'note.not-updatable': '本地安装，无源可拉取',
         'note.not-found': '源中未找到该包',
         'note.no-compatible-version': '源中有新版本但不可用',
+        'note.incompatible-host': '新版本要求更高版本的 DSH，已跳过',
         'note.restart-required': '重启后生效',
         'note.overridden': '被更高优先级配置覆盖',
         'note.auto-update-off': '已关闭自动安装',
@@ -462,6 +463,7 @@ window.__ModuleLoader__.load({
         'note.not-updatable': 'Local install; no source to pull',
         'note.not-found': 'Not published on the source',
         'note.no-compatible-version': 'A newer version exists but is unusable',
+        'note.incompatible-host': 'The newer release needs a newer DSH; skipped',
         'note.restart-required': 'Applies after a restart',
         'note.overridden': 'Overridden by a higher-priority layer',
         'note.auto-update-off': 'Automatic install is off',
@@ -713,10 +715,30 @@ window.__ModuleLoader__.load({
       return body;
     };
 
+    /**
+     * Fetch with a small backoff. The Host blocks its event loop while a check
+     * runs, which can close an idle keep-alive socket exactly when the panel
+     * asks for the next report; the request then fails at the socket level even
+     * though the route is healthy. Only reads are retried — a POST may already
+     * have been applied.
+     */
+    const fetchRead = async (url, init, attempts = 3) => {
+      let lastError;
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        try {
+          return await fetch(url, init);
+        } catch (error) {
+          lastError = error;
+          await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1)));
+        }
+      }
+      throw lastError;
+    };
+
     /** One GET of the current report. */
     const readStatus = async () => {
       try {
-        const response = await fetch(STATUS_URL, { headers: { accept: 'application/json' } });
+        const response = await fetchRead(STATUS_URL, { headers: { accept: 'application/json' } });
         const body = await response.json();
         if (!response.ok || !body?.ok) {
           const failure = new Error(text(body?.error) || `HTTP ${response.status}`);
@@ -871,9 +893,12 @@ window.__ModuleLoader__.load({
       const failed = row.runtime?.failed ?? 0;
       const cd = profileDir ? `cd "${profileDir}"` : 'cd <DSH profile 目录>';
       const lines = [`请在这台机器上处理 DSH 插件「${name}」的问题，并确认结果。`];
+      lines.push(
+        `- 这里写的版本是生成这段文字时的快照（当前 ${installed || '未知'}${canUpgrade ? `，可升级到 ${target}` : ''}），执行前请先核对插件当前的实际版本。`,
+        '- 只处理这一个插件：不要运行更新器的「检查」（那会顺带升级其它插件），也不要改动其它插件的版本。',
+      );
       if (canUpgrade) {
         lines.push(
-          `- 版本：当前 ${installed}，可升级到 ${target}。`,
           `- 请在 profile 目录执行：`,
           `  ${cd}`,
           `  pnpm add ${name}@${target}`,
@@ -908,7 +933,8 @@ window.__ModuleLoader__.load({
         );
       }
       lines.push(
-        '完成后请运行一次更新器的检查，并告诉我：执行了什么命令、是否成功、插件是否恢复正常。',
+        '完成后请告诉我：执行了什么命令、是否成功、插件当前的实际版本、以及它是否恢复正常。',
+        '回报时请说明磁盘上的实际版本，不要用这段文字里的快照版本作为依据。',
       );
       return lines.join('\n');
     };
