@@ -36,6 +36,26 @@ window.__ModuleLoader__.load({
     const ACCOUNT_SAVE_URL = 'api/dsh-updater/account/save';
     const ACCOUNT_PREVIEW_URL = 'api/dsh-updater/account/preview';
     const ACCOUNT_APPLY_URL = 'api/dsh-updater/account/apply';
+    const ACK_URL = 'api/dsh-updater/ack';
+    /** Rows per page offered in the plugin card head. */
+    const PAGE_SIZES = [10, 20, 30];
+    const DEFAULT_PAGE_SIZE = 20;
+    /** Sort choices for the plugin list; `default` keeps the actionable rows first. */
+    const SORT_MODES = ['default', 'name', 'install-new', 'install-old'];
+
+    /** Comparator for one sort mode; missing install times sink to the bottom. */
+    const compareRows = (mode) => (left, right) => {
+      if (mode === 'name') return text(left.name).localeCompare(text(right.name));
+      if (mode === 'install-new' || mode === 'install-old') {
+        const a = Number(left.installedAt) || 0;
+        const b = Number(right.installedAt) || 0;
+        if (a !== b) return mode === 'install-new' ? b - a : a - b;
+        return text(left.name).localeCompare(text(right.name));
+      }
+      const byRank = statusRank(left) - statusRank(right);
+      if (byRank !== 0) return byRank;
+      return text(left.name).localeCompare(text(right.name));
+    };
     /** Bumped on every client change; the panel shows the package version instead. */
 
     /** Whether this page is running on a phone or tablet. */
@@ -85,6 +105,33 @@ window.__ModuleLoader__.load({
         'panel.offlineDetail': '原始错误：{reason}',
         'panel.retry': '重试',
         'panel.retrySource': '重试源',
+        'panel.ignore': '忽略',
+        'panel.ignoreAll': '全部忽略',
+        'panel.tierLabel': '档位 {n}',
+        'panel.tierHint.30': '最高优先',
+        'panel.tierHint.20': '标准',
+        'panel.tierHint.10': '低优先',
+        'panel.tierTitle': '档位越大越优先；多个源提供同一插件时，高档位源优先',
+        'panel.pageSize': '每页',
+        'panel.pageSizeN': '{n} 条',
+        'panel.pageSizeTitle': '每页显示多少条插件',
+        'panel.prevPage': '上一页',
+        'panel.nextPage': '下一页',
+        'panel.pageOf': '第 {i} / {n} 页',
+        'panel.sort': '排序',
+        'panel.sort.default': '默认（需要处理的优先）',
+        'panel.sort.name': '名称',
+        'panel.sort.install-new': '安装时间：新→旧',
+        'panel.sort.install-old': '安装时间：旧→新',
+        'panel.sourceAgent': '代处理',
+        'panel.sourceAgentCopied': '已复制',
+        'panel.sourceAgentHint': '复制一条给 DeepSeek 的指令，让它排查这个源为什么不可用。',
+        'panel.ignoreHint': '不再显示这一条；可在下方恢复',
+        'panel.ignoreAllHint': '不再显示当前全部问题；可在下方恢复',
+        'panel.ignoredCount': '已忽略 {n} 条问题',
+        'panel.restoreIgnored': '恢复显示',
+        'panel.hostNeeds': '需要 DSH {range}（当前 {current}），升级暂不可用',
+        'panel.hostBlocked': '当前宿主不满足要求，升级暂不可用',
         'panel.retrying': '重试中…',
         'panel.refreshHint': '已安装新版本，刷新页面后生效。',
         'panel.refresh': '立即刷新',
@@ -164,9 +211,12 @@ window.__ModuleLoader__.load({
         'code.generate': '生成同步码',
         'code.copy': '复制',
         'code.copied': '已复制',
-        'code.copiedHint': '已复制到剪贴板，去另一台设备粘贴。',
+        'code.copiedHint': '已复制到剪贴板，去另一台设备粘贴即可。',
+        'code.copyFailed': '浏览器未允许写入剪贴板，请点「复制」或手动选中下面的文本。',
         'code.placeholder': '在这一台设备粘贴同步码（DSHU1-…）',
         'code.import': '导入同步码',
+        'code.importConfirm': '导入',
+        'code.importClose': '取消导入',
         'code.busy': '处理中…',
         'code.empty': '先运行一次检查，生成时才知道要带走哪些插件。',
         'code.noCompression': '当前浏览器不支持压缩，码会比较长，但同样可用。',
@@ -206,6 +256,7 @@ window.__ModuleLoader__.load({
         'settings.minutes': '{n} 分钟',
         'settings.hours': '{n} 小时',
         'action.upgrade': '升级',
+        'action.upgradeBlocked': '升级不可用',
         'action.repair': '修复',
         'action.deps': '装依赖',
         'action.busy': '处理中…',
@@ -298,6 +349,33 @@ window.__ModuleLoader__.load({
         'panel.offlineDetail': 'Raw error: {reason}',
         'panel.retry': 'Retry',
         'panel.retrySource': 'Retry source',
+        'panel.ignore': 'Ignore',
+        'panel.ignoreAll': 'Ignore all',
+        'panel.tierLabel': 'Tier {n}',
+        'panel.tierHint.30': 'Highest priority',
+        'panel.tierHint.20': 'Standard',
+        'panel.tierHint.10': 'Low priority',
+        'panel.tierTitle': 'Higher tier wins; when several sources carry the same plugin, the higher tier wins',
+        'panel.pageSize': 'Per page',
+        'panel.pageSizeN': '{n} rows',
+        'panel.pageSizeTitle': 'How many plugins to show per page',
+        'panel.prevPage': 'Previous',
+        'panel.nextPage': 'Next',
+        'panel.pageOf': 'Page {i} of {n}',
+        'panel.sort': 'Sort',
+        'panel.sort.default': 'Default (actionable first)',
+        'panel.sort.name': 'Name',
+        'panel.sort.install-new': 'Installed: newest first',
+        'panel.sort.install-old': 'Installed: oldest first',
+        'panel.sourceAgent': 'Fix for me',
+        'panel.sourceAgentCopied': 'Copied',
+        'panel.sourceAgentHint': 'Copy an instruction that lets DeepSeek diagnose this source.',
+        'panel.ignoreHint': 'Hide this problem; restore it below',
+        'panel.ignoreAllHint': 'Hide every current problem; restore them below',
+        'panel.ignoredCount': '{n} ignored problem(s)',
+        'panel.restoreIgnored': 'Show again',
+        'panel.hostNeeds': 'Needs DSH {range} (running {current}); upgrade unavailable',
+        'panel.hostBlocked': 'This Host does not satisfy the requirements; upgrade unavailable',
         'panel.retrying': 'Retrying…',
         'panel.refreshHint': 'New versions were installed; reload the page to use them.',
         'panel.refresh': 'Reload now',
@@ -377,9 +455,12 @@ window.__ModuleLoader__.load({
         'code.generate': 'Generate code',
         'code.copy': 'Copy',
         'code.copied': 'Copied',
-        'code.copiedHint': 'Copied — paste it on the other device.',
+        'code.copiedHint': 'Copied to the clipboard — paste it on the other device.',
+        'code.copyFailed': 'The browser refused the clipboard. Use Copy, or select the text below manually.',
         'code.placeholder': 'Paste a sync code here (DSHU1-…)',
         'code.import': 'Import code',
+        'code.importConfirm': 'Import',
+        'code.importClose': 'Cancel import',
         'code.busy': 'Working…',
         'code.empty': 'Run a check first, so the code knows which plugins to carry.',
         'code.noCompression': 'This browser has no compression support; the code is longer but still works.',
@@ -419,6 +500,7 @@ window.__ModuleLoader__.load({
         'settings.minutes': '{n} min',
         'settings.hours': '{n} h',
         'action.upgrade': 'Upgrade',
+        'action.upgradeBlocked': 'Upgrade unavailable',
         'action.repair': 'Repair',
         'action.deps': 'Install deps',
         'action.busy': 'Working…',
@@ -657,6 +739,12 @@ window.__ModuleLoader__.load({
       savedInfo: null,
       syncTab: 'code',
       syncCode: null,
+      codeCopied: false,
+      showImport: false,
+      /** Rows per page in the plugin list; the card head offers 10/20/30. */
+      pageSize: DEFAULT_PAGE_SIZE,
+      page: 1,
+      sortMode: 'default',
       codeInput: '',
       codeBusy: false,
       codeDoc: null,
@@ -776,6 +864,16 @@ window.__ModuleLoader__.load({
         return null;
       } finally {
         commit({ loading: false });
+      }
+    };
+
+    /** Dismiss or restore one reported problem; the Host persists the choice. */
+    const runAck = async (action, key) => {
+      try {
+        const body = await postJson(ACK_URL, { action, key });
+        commit({ report: body.report, error: null, errorSource: null });
+      } catch (error) {
+        commit({ error: describe(error), errorSource: 'ack' });
       }
     };
 
@@ -939,6 +1037,29 @@ window.__ModuleLoader__.load({
       return lines.join('\n');
     };
 
+    /**
+     * The instruction a new chat needs to diagnose one unreachable source. It asks
+     * for the checks that actually explain the failure, not just "make it work".
+     */
+    const buildSourcePrompt = (row) => {
+      const url = text(row.url);
+      const reason = text(row.error) || (row.stale ? 'read failed; last good data is stale' : 'unreachable');
+      return [
+        `请排查一台机器上 DSH 插件源为什么不可用，并给出结论。`,
+        ``,
+        `- 源地址：${url}`,
+        `- 更新器记录的失败原因：${reason}`,
+        ``,
+        `请依次确认：`,
+        `1. 网络是否可达：curl -sS -m 10 -o /dev/null -w '%{http_code}' "${url}"`,
+        `2. 返回的是不是 JSON 索引：curl -sS -m 10 "${url}" | head -c 300`,
+        `3. 是否需要 Referer / User-Agent / 鉴权，或地址已改路径`,
+        `4. 如果确认该源已废弃，建议我在更新器里移除它`,
+        ``,
+        `完成后告诉我：根因、可执行的修复办法、以及你实际执行的命令与输出。`,
+      ].join('\n');
+    };
+
     /** Upgrade every row that has a known newer version, one after another. */
     const runUpgradeAll = async () => {
       if (store.upgradeBusy) return;
@@ -958,9 +1079,9 @@ window.__ModuleLoader__.load({
       if (!store.syncCode) return;
       try {
         await navigator.clipboard.writeText(store.syncCode);
-        commit({ accountError: null });
+        commit({ codeCopied: true, accountError: null });
       } catch (error) {
-        commit({ accountError: describe(error) });
+        commit({ codeCopied: false, accountError: describe(error) });
       }
     };
 
@@ -969,12 +1090,16 @@ window.__ModuleLoader__.load({
       commit({ codeBusy: true, accountError: null });
       try {
         const code = await makeSyncCode();
-        commit({ syncCode: code });
+        // The code goes straight into the clipboard so the user can paste it on
+        // the other device; the textarea only appears when the browser refuses.
+        let copied = false;
         try {
           await navigator.clipboard.writeText(code);
+          copied = true;
         } catch {
-          /* the textarea still shows it */
+          copied = false;
         }
+        commit({ syncCode: code, codeCopied: copied });
       } catch (error) {
         commit({ accountError: describe(error) });
       } finally {
@@ -1463,11 +1588,11 @@ window.__ModuleLoader__.load({
 .dshu-card { margin-top: 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 11px;
   background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
 .dshu-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 11px 16px; font-size: 12.5px; font-weight: 600; letter-spacing: .02em;
-  color: var(--dsw-alias-label-secondary); border-bottom: 1px solid var(--dsw-alias-border-l1); }
+  padding: 13px 16px; font-size: 16px; font-weight: 600; letter-spacing: .01em;
+  color: var(--dsw-alias-label-primary); border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .dshu-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 9px 16px; background: var(--dsw-alias-bg-layer-2); font-size: 12px; font-weight: 600;
-  color: var(--dsw-alias-label-secondary); border-top: 1px solid var(--dsw-alias-border-l1);
+  padding: 10px 16px; background: var(--dsw-alias-bg-layer-2); font-size: 14px; font-weight: 600;
+  color: var(--dsw-alias-label-primary); border-top: 1px solid var(--dsw-alias-border-l1);
   border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .dshu-tabs { display: inline-flex; gap: 3px; padding: 3px; border-radius: 8px;
   background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l1); }
@@ -1478,6 +1603,16 @@ window.__ModuleLoader__.load({
 .dshu-tab-on { background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); }
 .dshu-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 4px 20px; padding: 8px 16px 14px; }
+/* One row of switches: the interval moved up into the card head. */
+.dshu-settings-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 22px;
+  padding: 8px 16px 12px; }
+.dshu-settings-row .dshu-field-hint { flex: 1 0 100%; margin: 0; }
+.dshu-head-right { display: inline-flex; align-items: center; gap: 12px; font-weight: 400; }
+.dshu-headselect { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px;
+  color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.dshu-headselect select { height: 26px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+  font-size: 12.5px; padding: 0 6px; cursor: pointer; }
 .dshu-field { display: flex; align-items: center; gap: 9px; padding: 7px 0; font-size: 13px; }
 .dshu-field label { cursor: pointer; }
 .dshu-field input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
@@ -1485,17 +1620,48 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
   font-size: 13px; padding: 0 8px; cursor: pointer; }
 .dshu-field-hint { grid-column: 1 / -1; margin: 0 0 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+/* Sliding switch: the checkbox stays in the DOM for keyboard and screen readers.
+   On: brand track darkened by a flat overlay (so it reads blue without glowing)
+   with the theme background as the knob, which stays legible in either theme. */
+.dshu-switch { position: relative; display: inline-flex; align-items: center; gap: 10px;
+  padding: 7px 0; cursor: pointer; user-select: none; }
+.dshu-switch input { position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; pointer-events: none; }
+.dshu-switch-track { position: relative; flex: none; width: 40px; height: 22px; border-radius: 11px;
+  background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1);
+  transition: background-color .16s ease, border-color .16s ease; }
+.dshu-switch-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--dsw-alias-label-secondary);
+  transition: transform .16s ease, background .16s ease; }
+.dshu-switch input:checked + .dshu-switch-track {
+  background-color: var(--dsw-alias-brand-primary);
+  background-image: linear-gradient(rgba(0, 0, 0, .18), rgba(0, 0, 0, .18));
+  border-color: var(--dsw-alias-brand-primary); }
+.dshu-switch input:checked + .dshu-switch-track::after {
+  transform: translateX(18px); background: var(--dsw-alias-bg-base);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
+.dshu-switch input:focus-visible + .dshu-switch-track { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dshu-switch input:disabled + .dshu-switch-track { opacity: .45; }
+.dshu-switch-text { font-size: 13px; color: var(--dsw-alias-label-primary); }
 .dshu-saved { font-size: 12px; color: var(--dsw-alias-state-success-primary); }
+.dshu-hostnote { font-size: 11.5px; color: var(--dsw-alias-state-warn-primary); max-width: 260px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dshu-grouphead { display: flex; align-items: center; gap: 8px; padding: 10px 16px;
-  font-size: 12.5px; font-weight: 600; color: var(--dsw-alias-label-secondary);
+  font-size: 15px; font-weight: 600; color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-layer-2); border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .dshu-groupcount { font-weight: 400; opacity: .8; }
 .dshu-row { display: grid; grid-template-columns: minmax(0,1fr) 96px 96px minmax(112px, max-content) minmax(260px, max-content);
-  gap: 14px; align-items: center; padding: 11px 16px; font-size: 13px;
+  gap: 14px; align-items: start; padding: 11px 16px; font-size: 13px;
   border-bottom: 1px solid var(--dsw-alias-border-l1); }
+/* Top-aligned so a row with several meta lines keeps its version and status on the
+   same line as the name; only the button block centres in the taller row. */
+.dshu-row > .dshu-version, .dshu-row > .dshu-chip { padding-top: 1px; }
+.dshu-row > .dshu-rowactions { align-self: center; }
 .dshu-row:last-child { border-bottom: 0; }
 .dshu-row-head { font-size: 12px; color: var(--dsw-alias-label-secondary); padding-top: 9px; padding-bottom: 9px; }
 .dshu-nameblock { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+/* Badge and name share the first line, so the version and status columns line up
+   with the name instead of the badge above it. */
+.dshu-name-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dshu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .dshu-version { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
@@ -1516,7 +1682,18 @@ window.__ModuleLoader__.load({
 .dshu-dot-skipped { background: var(--dsw-alias-state-warn-primary); }
 .dshu-dot-unknown { background: var(--dsw-alias-state-idle-primary); }
 .dshu-dot-failed { background: var(--dsw-alias-state-error-primary); }
-.dshu-rowactions { display: flex; align-items: center; gap: 7px; justify-content: flex-end; flex-wrap: wrap; }
+.dshu-rowactions { display: flex; align-items: center; gap: 7px; justify-content: flex-end;
+  flex-wrap: nowrap; }
+.dshu-tier { height: 24px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+  font-size: 12px; padding: 0 2px; cursor: pointer; flex: none; }
+.dshu-pager { display: flex; align-items: center; justify-content: flex-end; gap: 12px;
+  padding: 10px 16px 14px; font-size: 12.5px; color: var(--dsw-alias-label-secondary);
+  border-top: 1px solid var(--dsw-alias-border-l1); }
+/* An open/selected toggle: a tinted outline instead of a filled brand block, which
+   reads as a bright slab in dark themes. */
+.dshu-btn-on { background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-brand-primary); }
 .dshu-errors { border-color: var(--dsw-alias-state-error-primary); }
 .dshu-errors .dshu-card-head { color: var(--dsw-alias-state-error-primary); }
 .dshu-warn { border-color: var(--dsw-alias-state-warn-primary); }
@@ -1592,7 +1769,9 @@ window.__ModuleLoader__.load({
       const state = useStore();
       const size = props?.size && props.size > 0 ? props.size : 18;
       const report = state.report;
-      const rows = (report && report.errors) || [];
+      // Ignored rows are still in the report so they can be restored, but they must
+      // not colour the sidebar dot — dismissing a problem has to silence it.
+      const rows = ((report && report.errors) || []).filter((row) => !row.ignored);
       const hasError =
         rows.some((row) => text(row.severity) !== 'warning') ||
         (Boolean(state.error) && state.errorSource === 'action');
@@ -1693,6 +1872,20 @@ window.__ModuleLoader__.load({
         n >= 60 && n % 60 === 0
           ? translate('settings.hours', { n: n / 60 })
           : translate('settings.minutes', { n });
+      /** One sliding switch; the hidden checkbox keeps keyboard and a11y intact. */
+      const toggle = (id, textKey, checked, onToggle) =>
+        h(
+          'label',
+          { className: 'dshu-switch', htmlFor: id },
+          h('input', {
+            id,
+            type: 'checkbox',
+            checked,
+            onChange: (event) => onToggle(event.target.checked),
+          }),
+          h('span', { className: 'dshu-switch-track', 'aria-hidden': 'true' }),
+          h('span', { className: 'dshu-switch-text' }, translate(textKey)),
+        );
       return h(
         'div',
         { className: 'dshu-card' },
@@ -1700,68 +1893,42 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'dshu-card-head' },
           h('span', null, translate('settings.title')),
-          saving ? h('span', { className: 'dshu-saved' }, translate('settings.saving')) : null,
-        ),
-        h(
-          'div',
-          { className: 'dshu-settings' },
           h(
             'div',
-            { className: 'dshu-field' },
-            h('input', {
-              id: 'dshu-auto-check',
-              type: 'checkbox',
-              checked: value.autoCheck !== false,
-              onChange: (event) => {
-                void updateSettings({ autoCheck: event.target.checked });
-              },
-            }),
-            h('label', { htmlFor: 'dshu-auto-check' }, translate('settings.autoCheck')),
-          ),
-          h(
-            'div',
-            { className: 'dshu-field' },
-            h('span', null, translate('settings.interval')),
+            { className: 'dshu-head-right' },
+            saving ? h('span', { className: 'dshu-saved' }, translate('settings.saving')) : null,
             h(
-              'select',
-              {
-                value: String(minutes),
-                disabled: value.autoCheck === false,
-                onChange: (event) => {
-                  void updateSettings({ intervalMinutes: Number(event.target.value) });
+              'label',
+              { className: 'dshu-headselect' },
+              h('span', null, translate('settings.interval')),
+              h(
+                'select',
+                {
+                  value: String(minutes),
+                  disabled: value.autoCheck === false,
+                  onChange: (event) => {
+                    void updateSettings({ intervalMinutes: Number(event.target.value) });
+                  },
                 },
-              },
-              choices.map((choice) =>
-                h('option', { value: String(choice), key: choice }, label(choice)),
+                choices.map((choice) =>
+                  h('option', { value: String(choice), key: choice }, label(choice)),
+                ),
               ),
             ),
           ),
-          h(
-            'div',
-            { className: 'dshu-field' },
-            h('input', {
-              id: 'dshu-startup',
-              type: 'checkbox',
-              checked: value.checkOnStartup !== false,
-              onChange: (event) => {
-                void updateSettings({ checkOnStartup: event.target.checked });
-              },
-            }),
-            h('label', { htmlFor: 'dshu-startup' }, translate('settings.startup')),
-          ),
-          h(
-            'div',
-            { className: 'dshu-field' },
-            h('input', {
-              id: 'dshu-auto-update',
-              type: 'checkbox',
-              checked: value.autoUpdate !== false,
-              onChange: (event) => {
-                void updateSettings({ autoUpdate: event.target.checked });
-              },
-            }),
-            h('label', { htmlFor: 'dshu-auto-update' }, translate('settings.autoUpdate')),
-          ),
+        ),
+        h(
+          'div',
+          { className: 'dshu-settings dshu-settings-row' },
+          toggle('dshu-auto-check', 'settings.autoCheck', value.autoCheck !== false, (checked) => {
+            void updateSettings({ autoCheck: checked });
+          }),
+          toggle('dshu-startup', 'settings.startup', value.checkOnStartup !== false, (checked) => {
+            void updateSettings({ checkOnStartup: checked });
+          }),
+          toggle('dshu-auto-update', 'settings.autoUpdate', value.autoUpdate !== false, (checked) => {
+            void updateSettings({ autoUpdate: checked });
+          }),
           h('p', { className: 'dshu-field-hint' }, translate('settings.autoCheckHint')),
         ),
       );
@@ -1782,8 +1949,21 @@ window.__ModuleLoader__.load({
       const installable = Array.isArray(row.deps?.installable) ? row.deps.installable : [];
       const dshRange = text(row.deps?.dsh);
       const hasNewer = Boolean(text(row.to)) && text(row.to) !== text(row.from);
+      /**
+       * A release the Host already refused (it needs a newer DSH) must not look
+       * installable: the button stays disabled until the Host satisfies the range,
+       * which is exactly what the warning row explains.
+       */
+      const blockedByHost = text(row.note) === 'incompatible-host';
+      const requiresHost = text(row.requiresHost);
+      const hostVersion = text(row.hostVersion);
+      const hostNote = blockedByHost
+        ? requiresHost
+          ? translate('panel.hostNeeds', { range: requiresHost, current: hostVersion || '—' })
+          : translate('panel.hostBlocked')
+        : null;
       /** Only a real newer version can be installed; everything else is a dead button. */
-      const canUpgrade = hasNewer;
+      const canUpgrade = hasNewer && !blockedByHost;
       const isSelf = text(row.category) === 'self';
       const originKey = text(row.category) || 'registry';
       const busy = (key) => busyKey === `${name}:${key}`;
@@ -1815,26 +1995,26 @@ window.__ModuleLoader__.load({
           { className: 'dshu-nameblock' },
           h(
             'div',
-            { className: 'dshu-meta', style: { order: -1 } },
+            { className: 'dshu-name-row' },
             h(
               'span',
               { className: 'dshu-origin', title: text(row.spec) || name },
               translate(`origin.${originKey}`),
             ),
+            intro
+              ? h(
+                  'a',
+                  {
+                    className: 'dshu-name dshu-link',
+                    href: intro,
+                    target: '_blank',
+                    rel: 'noreferrer noopener',
+                    title: `${name} — ${translate('link.intro')}`,
+                  },
+                  name,
+                )
+              : h('span', { className: 'dshu-name', title: name }, name),
           ),
-          intro
-            ? h(
-                'a',
-                {
-                  className: 'dshu-name dshu-link',
-                  href: intro,
-                  target: '_blank',
-                  rel: 'noreferrer noopener',
-                  title: `${name} — ${translate('link.intro')}`,
-                },
-                name,
-              )
-            : h('span', { className: 'dshu-name', title: name }, name),
           h(
             'div',
             { className: 'dshu-meta' },
@@ -1928,9 +2108,11 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     className: 'dshu-btn dshu-btn-upgrade dshu-btn-sm',
                     disabled: true,
-                    title: translate('action.upToDate'),
+                    title: blockedByHost
+                      ? hostNote
+                      : translate('action.upToDate'),
                   },
-                  translate('action.upgrade'),
+                  blockedByHost ? translate('action.upgradeBlocked') : translate('action.upgrade'),
                 ),
           needsAgent
             ? h(
@@ -2158,6 +2340,18 @@ window.__ModuleLoader__.load({
       const state = useStore();
       const started = React.useRef(false);
       const [sourceDraft, setSourceDraft] = React.useState('');
+      /** URL whose diagnosis prompt was just copied, shown as a short confirmation. */
+      const [sourceCopied, setSourceCopied] = React.useState('');
+
+      const copySourcePrompt = async (row) => {
+        try {
+          await navigator.clipboard.writeText(buildSourcePrompt(row));
+          setSourceCopied(text(row.url));
+          setTimeout(() => setSourceCopied(''), 1800);
+        } catch (error) {
+          commit({ error: describe(error), errorSource: 'source' });
+        }
+      };
 
       React.useEffect(() => {
         if (started.current) return;
@@ -2165,6 +2359,9 @@ window.__ModuleLoader__.load({
         // Opening the panel only reads the stored report: a full cycle queries the
         // whole registry and would stall the panel. The Host checks in the
         // background, and the button starts a cycle when the user wants one.
+        // A fresh visit also starts from the initial view: no code left over from
+        // last time, no expanded import box, first page of the list.
+        commit({ syncCode: null, codeCopied: false, showImport: false, codeInput: '', page: 1 });
         void readStatus();
         void refreshAccount();
       }, []);
@@ -2196,8 +2393,11 @@ window.__ModuleLoader__.load({
       }, [running]);
 
       const errors = (display && display.errors) || [];
-      const errorRows = errors.filter((row) => text(row.severity) !== 'warning');
-      const warningRows = errors.filter((row) => text(row.severity) === 'warning');
+      // Suppressed rows stay in the report so restoring them is instant, but they
+      // are not drawn and not counted while ignored.
+      const visibleErrors = errors.filter((row) => !row.ignored);
+      const errorRows = visibleErrors.filter((row) => text(row.severity) !== 'warning');
+      const warningRows = visibleErrors.filter((row) => text(row.severity) === 'warning');
       const plugins = (display && display.plugins) || [];
       const profileDir = text(display && display.runtime && display.runtime.profileDir);
       const upgradable = plugins.filter(
@@ -2213,17 +2413,35 @@ window.__ModuleLoader__.load({
         else if (status === 'unknown') counts.unknown += 1;
       }
 
-      // Category groups, each sorted so broken and actionable rows come first.
+      // Category groups, ordered by the selected sort mode.
+      const sortMode = SORT_MODES.includes(text(state.sortMode)) ? state.sortMode : 'default';
       const groups = CATEGORY_ORDER.map((category) => ({
         category,
         rows: plugins
           .filter((row) => (text(row.category) || 'registry') === category)
-          .sort((left, right) => {
-            const byRank = statusRank(left) - statusRank(right);
-            if (byRank !== 0) return byRank;
-            return text(left.name).localeCompare(text(right.name));
-          }),
+          .sort(compareRows(sortMode)),
       })).filter((group) => group.rows.length > 0);
+
+      // Paging runs over the flattened row list, then the page is regrouped, so a
+      // category header can continue across a page boundary without losing rows.
+      const pageSize = PAGE_SIZES.includes(Number(state.pageSize))
+        ? Number(state.pageSize)
+        : DEFAULT_PAGE_SIZE;
+      const totalRows = groups.reduce((sum, group) => sum + group.rows.length, 0);
+      const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
+      const currentPage = Math.min(Math.max(1, Number(state.page) || 1), totalPages);
+      const offset = (currentPage - 1) * pageSize;
+      let cursor = 0;
+      const pageGroups = groups
+        .map((group) => ({
+          ...group,
+          rows: group.rows.filter(() => {
+            const keep = cursor >= offset && cursor < offset + pageSize;
+            cursor += 1;
+            return keep;
+          }),
+        }))
+        .filter((group) => group.rows.length > 0);
 
       const trigger = display && display.trigger ? `panel.triggers.${display.trigger}` : null;
       const triggerLabel = trigger ? translate(trigger) : '';
@@ -2245,6 +2463,19 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'dshu-card-head' },
             translate(warning ? 'panel.warnings' : 'panel.errors', { n: rows.length }),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dshu-btn dshu-btn-sm',
+                disabled: state.retryingSources || running,
+                title: translate('panel.ignoreAllHint'),
+                onClick: () => {
+                  void runAck('ignore-all');
+                },
+              },
+              translate('panel.ignoreAll'),
+            ),
           ),
           rows.map((row, index) => {
             const detail = plainDiagnostic(row && row.detail);
@@ -2295,7 +2526,7 @@ window.__ModuleLoader__.load({
                   'button',
                   {
                     type: 'button',
-                    className: `dshu-btn ${warning ? 'dshu-btn-warn' : 'dshu-btn-primary'}`,
+                    className: `dshu-btn dshu-btn-sm ${warning ? 'dshu-btn-warn' : 'dshu-btn-primary'}`,
                     disabled: busy,
                     onClick: () => {
                       if (warning) void runSourceRetry();
@@ -2307,6 +2538,20 @@ window.__ModuleLoader__.load({
                     : warning
                       ? translate('panel.retrySource')
                       : translate('panel.retry'),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dshu-btn dshu-btn-sm',
+                    disabled: busy,
+                    title: translate('panel.ignoreHint'),
+                    onClick: () => {
+                      const key = text(row.key) || `${text(row.stage)}:${text(row.target)}`;
+                      void runAck('ignore', key);
+                    },
+                  },
+                  translate('panel.ignore'),
                 ),
               ),
             );
@@ -2361,8 +2606,31 @@ window.__ModuleLoader__.load({
               state.syncCode
                 ? h('span', { className: 'dshu-code-meta' }, `${state.syncCode.length} 字符`)
                 : null,
+              // Import lives on the same row as generate: the paste box only
+              // appears once the user actually asks to import something.
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: `dshu-btn dshu-btn-sm${state.showImport ? ' dshu-btn-on' : ''}`,
+                  disabled: busy,
+                  onClick: () => commit({ showImport: !state.showImport }),
+                },
+                state.showImport ? translate('code.importClose') : translate('code.import'),
+              ),
             ),
             state.syncCode
+              ? h(
+                  'div',
+                  { className: 'dshu-account-line' },
+                  state.codeCopied
+                    ? translate('code.copiedHint')
+                    : translate('code.copyFailed'),
+                )
+              : null,
+            // Only when the browser refused the clipboard: the code still has to
+            // be readable somewhere, so the box comes back just for that case.
+            state.syncCode && !state.codeCopied
               ? h('textarea', {
                   className: 'dshu-code-area',
                   readOnly: true,
@@ -2370,31 +2638,47 @@ window.__ModuleLoader__.load({
                   onFocus: (event) => event.target.select(),
                 })
               : null,
-            h('textarea', {
-              className: 'dshu-code-area',
-              placeholder: translate('code.placeholder'),
-              value: state.codeInput,
-              onChange: (event) => commit({ codeInput: event.target.value }),
-            }),
-            h(
-              'div',
-              { className: 'dshu-code-row' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dshu-btn dshu-btn-upgrade dshu-btn-sm',
-                  disabled: busy || !state.codeInput.trim(),
-                  onClick: () => {
-                    void importSyncCode();
-                  },
-                },
-                translate('code.import'),
-              ),
-              state.accountError
-                ? h('span', { className: 'dshu-note-warn' }, state.accountError)
-                : null,
-            ),
+            state.showImport
+              ? h(
+                  React.Fragment,
+                  null,
+                  h('textarea', {
+                    className: 'dshu-code-area',
+                    placeholder: translate('code.placeholder'),
+                    value: state.codeInput,
+                    onChange: (event) => commit({ codeInput: event.target.value }),
+                  }),
+                  h(
+                    'div',
+                    { className: 'dshu-code-row' },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dshu-btn dshu-btn-upgrade dshu-btn-sm',
+                        disabled: busy || !state.codeInput.trim(),
+                        onClick: () => {
+                          void importSyncCode();
+                        },
+                      },
+                      translate('code.importConfirm'),
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dshu-btn dshu-btn-sm',
+                        disabled: busy,
+                        onClick: () => commit({ showImport: false, codeInput: '' }),
+                      },
+                      translate('account.cancel'),
+                    ),
+                  ),
+                )
+              : null,
+            state.accountError
+              ? h('div', { className: 'dshu-note-warn' }, state.accountError)
+              : null,
           ),
           codePreview
             ? h(
@@ -2990,6 +3274,26 @@ window.__ModuleLoader__.load({
 
         issueCard(errorRows, 'error'),
         issueCard(warningRows, 'warning'),
+        (display && Array.isArray(display.ignored) ? display.ignored : []).length > 0
+          ? h(
+              'div',
+              { className: 'dshu-hint' },
+              translate('panel.ignoredCount', {
+                n: (display.ignored ?? []).length,
+              }),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dshu-btn dshu-btn-sm',
+                  onClick: () => {
+                    void runAck('clear');
+                  },
+                },
+                translate('panel.restoreIgnored'),
+              ),
+            )
+          : null,
 
         counts.updated > 0
           ? h(
@@ -3021,6 +3325,47 @@ window.__ModuleLoader__.load({
             { className: 'dshu-card-head' },
             h('span', null, translate('panel.plugins')),
             h(
+              'div',
+              { className: 'dshu-head-right' },
+              h(
+                'label',
+                { className: 'dshu-headselect' },
+                h('span', null, translate('panel.sort')),
+                h(
+                  'select',
+                  {
+                    value: sortMode,
+                    onChange: (event) => commit({ sortMode: event.target.value }),
+                  },
+                  SORT_MODES.map((mode) =>
+                    h(
+                      'option',
+                      { value: mode, key: mode },
+                      translate(`panel.sort.${mode}`),
+                    ),
+                  ),
+                ),
+              ),
+              h(
+                'label',
+                { className: 'dshu-headselect', title: translate('panel.pageSizeTitle') },
+                h('span', null, translate('panel.pageSize')),
+                h(
+                  'select',
+                  {
+                    value: String(pageSize),
+                    onChange: (event) => commit({ pageSize: Number(event.target.value), page: 1 }),
+                  },
+                  PAGE_SIZES.map((size) =>
+                    h(
+                      'option',
+                      { value: String(size), key: size },
+                      translate('panel.pageSizeN', { n: size }),
+                    ),
+                  ),
+                ),
+              ),
+              h(
               'button',
               {
                 type: 'button',
@@ -3040,6 +3385,7 @@ window.__ModuleLoader__.load({
                 : upgradable.length === 0
                   ? translate('upgradeAll')
                   : translate('upgradeAllWithCount', { n: upgradable.length }),
+            ),
             ),
           ),
           upgradeAll && !upgradeAll.running && (upgradeAll.items ?? []).length > 0
@@ -3066,7 +3412,7 @@ window.__ModuleLoader__.load({
                   h('span', null, translate('panel.col.status')),
                   h('span', { style: { textAlign: 'right' } }, translate('panel.col.actions')),
                 ),
-                groups.map((group) =>
+                pageGroups.map((group) =>
                   h(
                     React.Fragment,
                     { key: group.category },
@@ -3091,6 +3437,37 @@ window.__ModuleLoader__.load({
                     ),
                   ),
                 ),
+                totalPages > 1
+                  ? h(
+                      'div',
+                      { className: 'dshu-pager' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dshu-btn dshu-btn-sm',
+                          disabled: currentPage <= 1,
+                          onClick: () => commit({ page: currentPage - 1 }),
+                        },
+                        translate('panel.prevPage'),
+                      ),
+                      h(
+                        'span',
+                        null,
+                        translate('panel.pageOf', { i: currentPage, n: totalPages }),
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dshu-btn dshu-btn-sm',
+                          disabled: currentPage >= totalPages,
+                          onClick: () => commit({ page: currentPage + 1 }),
+                        },
+                        translate('panel.nextPage'),
+                      ),
+                    )
+                  : null,
               ),
         ),
 
@@ -3154,6 +3531,24 @@ window.__ModuleLoader__.load({
                             state.retryingSources
                               ? translate('panel.retrying')
                               : translate('panel.retrySource'),
+                          )
+                        : null,
+                      // A source that cannot be read is exactly the case a user cannot
+                      // fix alone: offer the diagnosis as a prompt instead of a retry loop.
+                      !row.reachable || row.stale
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'dshu-btn dshu-btn-sm',
+                              title: translate('panel.sourceAgentHint'),
+                              onClick: () => {
+                                void copySourcePrompt(row);
+                              },
+                            },
+                            sourceCopied === text(row.url)
+                              ? translate('panel.sourceAgentCopied')
+                              : translate('panel.sourceAgent'),
                           )
                         : null,
                       h(
