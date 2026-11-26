@@ -68,6 +68,26 @@ dsh plugin add dsh-panel-updater
 - 每页 **10 / 20 / 30 条**，超过一页时底部出现「上一页 / 第 i / n 页 / 下一页」
 - 所有行共用同一套固定列宽，无论某一行有多少说明文字，名称、当前版本、最新版本、状态始终在同一条竖线上
 
+### 卸载
+
+- 每行最右边有「卸载」，**两步确认**：第一次点亮成「确认卸载」，5 秒内再点才真正移除，超时自动恢复，避免手滑
+- 点表头「名称」左边的框进入**多选模式**，每行出现勾选框；此时卡片标题栏出现红色的「卸载选中 (N)」，点了逐个卸载
+- 卸载是串行执行的（宿主对安装类操作加锁），完成后自动清空选择、列表刷新
+- **更新器不会卸载自己**：那一行没有勾选框，接口层也会直接拒绝——否则面板会当场消失且没有入口再装回来
+
+### 主题：跟着主题走，而不是跟主题对着干
+
+面板不写死配色，每个颜色都是"**先问主题，再用自己的兜底**"：
+
+| 颜色 | 来源 |
+|---|---|
+| 面板底 / 卡片底 / 边框 / 正文 | 主题的 `bg-layer-*`、`border-l*`、`label-*` |
+| 按钮强调色 | 主题的 `brand-primary`，主题没定义时按明暗给不同默认值 |
+| 实心按钮上的文字 | 主题的 `label-primary-inverted`（主题保证它是"品牌色上的反色文字"） |
+| **红 / 橙 / 绿 状态色** | **固定不变**——"错误就是红、警告就是橙"是通用语义，主题不能把它改掉 |
+
+深色和浅色主题会自动拿到不同的兜底值（运行时读取正文色亮度判断），所以社区主题基本都能直接适配。
+
 ### 版本要求不满足时
 
 某个新版本要求更高版本的 DSH 时，更新器会：
@@ -87,7 +107,7 @@ dsh plugin add dsh-panel-updater
 | 顶部 | 上次检查时间（含触发来源）、「立即检查」 |
 | 后台自检 | 三个滑动开关（按间隔自动检查 / 启动时检查一次 / 发现新版本自动安装），**检查间隔在卡片标题右侧选择**，改动即时生效并保存 |
 | 问题区 | 红色问题 / 黄色提示，逐条给阶段、对象、原因、诊断与修复按钮；每条可「忽略」，卡片头可「全部忽略」 |
-| 插件表 | 按来源分组的列表，标题栏可选「排序」与「每页条数」，每行带状态、来源、版本与操作按钮 |
+| 插件表 | 按来源分组的列表，标题栏可选「排序」「每页条数」与「多选卸载」，每行带状态、来源、版本与操作按钮（含两步确认的「卸载」） |
 | 同步 | 「同步码 / 账号快照」两个页签 |
 | 插件源 | 每个索引是否可用、条目数、更新时间；可就地「重试源」「代处理」「移除」，也可新增源 |
 
@@ -142,7 +162,9 @@ dsh plugin add dsh-panel-updater
 
 ## English
 
-A sidebar updater for DeepSeek Harness. It reads every plugin in your profile, compares versions against npm and your configured plugin indexes, installs newer versions silently, and checks two things most tools ignore: **peer dependencies** (required vs optional) and **extension load state**. Every failure names the stage, the target, and the raw diagnostic — with a one-click repair next to it. Problems you do not care about can be dismissed and restored at will, the list sorts by name or install time and pages 10/20/30 rows, an unreachable plugin source offers a ready-made diagnosis prompt, and the same panel carries your whole setup to another device as a single sync code.
+A sidebar updater for DeepSeek Harness. It reads every plugin in your profile, compares versions against npm and your configured plugin indexes, installs newer versions silently, and checks two things most tools ignore: **peer dependencies** (required vs optional) and **extension load state**. Problems you care about name the stage, the target and the raw diagnostic, with a one-click repair next to each; problems you do not care about can be dismissed and restored at will. The list sorts by name or install time, pages 10/20/30 rows, uninstalls one plugin alone or several at once behind a two-step confirmation, an unreachable plugin source offers a ready-made diagnosis prompt, and the whole setup travels to another device as a single sync code.
+
+Colours follow the theme rather than fighting it: surfaces, text, borders and the accent all come from the theme's own tokens, with a fallback for each, and the light/dark fallback is picked at runtime from the theme's body-text luminance. Status colours are deliberately **not** themeable — an error is red and a warning is orange in every theme.
 
 Every route is admitted through the Host's browser session (`ctx.connection.admit`): an unauthenticated request gets `401`, a cross-site or rebinding Host gets `403`.
 
