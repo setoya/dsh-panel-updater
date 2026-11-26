@@ -58,6 +58,24 @@ dsh plugin add dsh-panel-updater
 - **红点 = 真问题**（挡住更新），**黄点 = 提示**（不影响更新，例如某个插件源暂时连不上）
 - 插件源偶尔超时会**沿用上次成功抓到的数据**，并标出「沿用 hh:mm 的数据」，不会因为一次抖动就报警
 - 每条问题旁边直接给修复按钮：「重试」「重试源」「修复」
+- **不想看的问题可以「忽略」**：忽略后面板和侧栏图标都不再提示，写入设置、重启依然有效；同一问题在之后的检查里也不会再冒出来。底部显示「已忽略 N 条问题 · 恢复显示」，点一下立刻回来——不需要重新检查
+- 插件源读不到时，除了「重试源」还有**「代处理」**：复制一段排查指令（连通性、返回格式、鉴权、路径是否失效）到新对话，让 DeepSeek 帮你定位
+
+### 列表：排序与分页
+
+- 排序：**默认（需要处理的优先）/ 名称 / 安装时间 新→旧 / 旧→新**
+- 每页 **10 / 20 / 30 条**，超过一页时底部出现「上一页 / 第 i / n 页 / 下一页」
+- 所有行共用同一套固定列宽，无论某一行有多少说明文字，名称、当前版本、最新版本、状态始终在同一条竖线上
+
+### 版本要求不满足时
+
+某个新版本要求更高版本的 DSH 时，更新器会：
+
+1. **不尝试安装**（避免每次都失败）
+2. 把升级按钮变成禁用的「升级不可用」，悬停显示需要的 DSH 范围
+3. 在问题区留一条橙色提示，写明「要求 DSH >=x.y.z，当前 a.b.c，已跳过升级」
+
+装不上是宿主版本的问题，不是插件本身的问题——升级 DSH 后重新检查，按钮会自动恢复。
 
 ---
 
@@ -66,13 +84,13 @@ dsh plugin add dsh-panel-updater
 | 区域 | 内容 |
 |---|---|
 | 顶部 | 上次检查时间（含触发来源）、「立即检查」 |
-| 后台自检 | 自动检查开关、间隔（15 分钟 ~ 12 小时）、启动时检查、发现新版本自动安装，**改动即时生效并保存** |
-| 问题区 | 红色问题 / 黄色提示，逐条给阶段、对象、原因、诊断与修复按钮 |
-| 插件表 | 分组列表，每行带状态、来源、版本与操作按钮 |
+| 后台自检 | 三个滑动开关（按间隔自动检查 / 启动时检查一次 / 发现新版本自动安装），**检查间隔在卡片标题右侧选择**，改动即时生效并保存 |
+| 问题区 | 红色问题 / 黄色提示，逐条给阶段、对象、原因、诊断与修复按钮；每条可「忽略」，卡片头可「全部忽略」 |
+| 插件表 | 按来源分组的列表，标题栏可选「排序」与「每页条数」，每行带状态、来源、版本与操作按钮 |
 | 同步 | 「同步码 / 账号快照」两个页签 |
-| 插件源 | 每个索引是否可用、条目数、更新时间；可就地「重试源」「移除」，也可新增源 |
+| 插件源 | 每个索引是否可用、条目数、更新时间；可就地「重试源」「代处理」「移除」，也可新增源 |
 
-按钮按语义配色：升级为蓝色实心、修复与装依赖为黄色、导出为绿色、仓库与源为中性色。
+按钮按语义配色：升级为蓝色实心、修复与装依赖为黄色、导出为绿色、仓库与源为中性色。开关的开启态是压暗过的品牌色，深色主题下不会刺眼但依然一眼可辨。
 
 ---
 
@@ -83,9 +101,12 @@ dsh plugin add dsh-panel-updater
 | 项 | 说明 | 默认 |
 |---|---|---|
 | 按间隔自动检查 | 关掉后只有打开面板或手动点才检查 | 开 |
-| 检查间隔 | 15 / 30 / 60 / 120 / 240 / 480 / 720 分钟 | 60 分钟 |
+| 检查间隔 | 15 / 30 / 60 / 120 / 240 / 480 / 720 分钟（在卡片标题右侧选） | 60 分钟 |
 | 启动时检查一次 | DSH 启动约 8 秒后跑一轮 | 开 |
 | 发现新版本自动安装 | 关掉则只查询、不安装 | 开 |
+| 已忽略的问题 | 面板底部可一键恢复；存在 `settings.ignored` 里 | 空 |
+
+配置文件：`<profile>/dsh-updater.settings.json`（`autoCheck` / `autoUpdate` / `checkOnStartup` / `intervalMinutes` / `ignored`）。
 
 ---
 
@@ -120,7 +141,7 @@ dsh plugin add dsh-panel-updater
 
 ## English
 
-A sidebar updater for DeepSeek Harness. It reads every plugin in your profile, compares versions against npm and your configured plugin indexes, installs newer versions silently, and checks two things most tools ignore: **peer dependencies** (required vs optional) and **extension load state**. Every failure names the stage, the target, and the raw diagnostic — with a one-click repair next to it. The same panel carries your whole setup to another device as a single sync code, filtering out plugins that cannot run on the target platform.
+A sidebar updater for DeepSeek Harness. It reads every plugin in your profile, compares versions against npm and your configured plugin indexes, installs newer versions silently, and checks two things most tools ignore: **peer dependencies** (required vs optional) and **extension load state**. Every failure names the stage, the target, and the raw diagnostic — with a one-click repair next to it. Problems you do not care about can be dismissed and restored at will, the list sorts by name or install time and pages 10/20/30 rows, an unreachable plugin source offers a ready-made diagnosis prompt, and the same panel carries your whole setup to another device as a single sync code.
 
 Every route is admitted through the Host's browser session (`ctx.connection.admit`): an unauthenticated request gets `401`, a cross-site or rebinding Host gets `403`.
 
