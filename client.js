@@ -95,6 +95,11 @@ window.__ModuleLoader__.load({
         'panel.plugins': '插件',
         'panel.sources': '插件源',
         'panel.col.name': '名称',
+        'panel.pickHint': '勾选后可批量卸载',
+        'panel.uninstallSelected': '卸载选中 ({n})',
+        'panel.uninstallSelectedHint': '逐个卸载已勾选的插件，更新器自身不受影响',
+        'panel.uninstalling': '正在卸载…',
+        'panel.selectAll': '全选',
         'panel.col.current': '当前',
         'panel.col.latest': '最新',
         'panel.col.status': '状态',
@@ -257,6 +262,10 @@ window.__ModuleLoader__.load({
         'settings.hours': '{n} 小时',
         'action.upgrade': '升级',
         'action.upgradeBlocked': '升级不可用',
+        'action.uninstall': '卸载',
+        'action.uninstallArm': '确认卸载',
+        'action.uninstallHint': '从这个 profile 卸载该插件',
+        'action.uninstallArmHint': '再点一次确认卸载，5 秒后自动取消',
         'action.repair': '修复',
         'action.deps': '装依赖',
         'action.busy': '处理中…',
@@ -339,6 +348,11 @@ window.__ModuleLoader__.load({
         'panel.plugins': 'Plugins',
         'panel.sources': 'Plugin sources',
         'panel.col.name': 'Name',
+        'panel.pickHint': 'Tick to select for bulk uninstall',
+        'panel.uninstallSelected': 'Uninstall selected ({n})',
+        'panel.uninstallSelectedHint': 'Uninstall the ticked plugins one by one; the updater itself is skipped',
+        'panel.uninstalling': 'Uninstalling…',
+        'panel.selectAll': 'Select all',
         'panel.col.current': 'Current',
         'panel.col.latest': 'Latest',
         'panel.col.status': 'Status',
@@ -501,6 +515,10 @@ window.__ModuleLoader__.load({
         'settings.hours': '{n} h',
         'action.upgrade': 'Upgrade',
         'action.upgradeBlocked': 'Upgrade unavailable',
+        'action.uninstall': 'Uninstall',
+        'action.uninstallArm': 'Confirm',
+        'action.uninstallHint': 'Remove this plugin from the profile',
+        'action.uninstallArmHint': 'Click again to uninstall; cancels in 5s',
         'action.repair': 'Repair',
         'action.deps': 'Install deps',
         'action.busy': 'Working…',
@@ -745,6 +763,10 @@ window.__ModuleLoader__.load({
       pageSize: DEFAULT_PAGE_SIZE,
       page: 1,
       sortMode: 'default',
+      /** Plugin names ticked for the bulk action. */
+      selected: [],
+      /** Bulk selection mode: row checkboxes only render while this is on. */
+      pickMode: false,
       codeInput: '',
       codeBusy: false,
       codeDoc: null,
@@ -868,8 +890,7 @@ window.__ModuleLoader__.load({
     };
 
     /** Dismiss or restore one reported problem; the Host persists the choice. */
-    const runAck = async (action, key) => {
-      try {
+    const runAck = async (action, key) => {      try {
         const body = await postJson(ACK_URL, { action, key });
         commit({ report: body.report, error: null, errorSource: null });
       } catch (error) {
@@ -1463,144 +1484,184 @@ window.__ModuleLoader__.load({
     // --------------------------------------------------------------- visuals --
     const CSS = `
 .dshu-page { height: 100%; overflow: auto; box-sizing: border-box;
+  /* ---- theme-adaptive palette ----------------------------------------------
+     Every colour asks the theme first and falls back to a literal of its own. A
+     theme's semantic tokens are guaranteed to be readable on that theme's surfaces,
+     which is what lets the panel survive the many community themes; the literals
+     only apply when a token is absent or unusable. --dshu-accent-fg mirrors the
+     theme's "text on brand" colour so a filled button can never become invisible. */
+  --dshu-fg: var(--dsw-alias-label-primary, #f2f2f4);
+  --dshu-fg-dim: var(--dsw-alias-label-secondary, #a9aeb6);
+  --dshu-surface: var(--dsw-alias-bg-layer-1, rgba(24, 24, 26, 0.72));
+  --dshu-surface-2: var(--dsw-alias-bg-layer-2, rgba(38, 38, 42, 0.72));
+  --dshu-line: var(--dsw-alias-border-l1, rgba(255, 255, 255, 0.14));
+  --dshu-line-2: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.24));
+  --dshu-accent: var(--dsw-alias-brand-primary, #4a63c8);
+  --dshu-accent-fg: var(--dsw-alias-label-primary-inverted, #ffffff);
+  /* Status colours are fixed on purpose. "Error is red, warning is orange" is a
+     universal meaning: a theme is free to restyle surfaces, but a theme that turns
+     state-error purple would make a real failure read as decoration. */
+  --dshu-warn: #c2760c;
+  --dshu-warn-fg: #1a1205;
+  --dshu-danger: #dc2626;
+  --dshu-danger-fg: #ffffff;
+  --dshu-good: #15803d;
+  --dshu-good-fg: #ffffff;
+  --dshu-idle: #9ca3af;
+  --dshu-on-brand: var(--dshu-accent-fg, #ffffff);
   padding: 26px clamp(20px, 4vw, 44px) 52px; max-width: 1000px; margin: 0 auto;
-  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);
+  color: var(--dshu-fg); background: var(--dshu-surface);
   font-size: 13.5px; line-height: 1.55; scrollbar-gutter: stable; }
+/* The scheme only swaps the *fallback* literals: a theme that defines the tokens is
+   always obeyed, and a theme that defines none still gets a palette that suits it. */
+.dshu-page[data-scheme="light"] {
+  --dshu-accent: var(--dsw-alias-brand-primary, #2563eb);
+  --dshu-line-2: var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.24));
+  --dshu-surface: var(--dsw-alias-bg-layer-1, #ffffff);
+}
+.dshu-page[data-scheme="dark"] {
+  --dshu-line-2: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.26));
+}
 .dshu-head { display: flex; align-items: flex-start; gap: 18px; justify-content: space-between; }
 .dshu-title { font-size: 21px; font-weight: 600; letter-spacing: .01em; line-height: 1.3; }
-.dshu-sub { margin-top: 5px; font-size: 13px; color: var(--dsw-alias-label-secondary); max-width: 580px; }
+.dshu-sub { margin-top: 5px; font-size: 13px; color: var(--dshu-fg-dim); max-width: 580px; }
 .dshu-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
-.dshu-time { font-size: 12.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.dshu-time { font-size: 12.5px; color: var(--dshu-fg-dim); white-space: nowrap; }
 .dshu-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  text-decoration: none;
   height: 34px; padding: 0 16px; border-radius: 9px; font-size: 13.5px; font-weight: 500;
-  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-primary); cursor: pointer; white-space: nowrap;
+  border: 1px solid var(--dshu-line-2); background: var(--dshu-surface-2);
+  color: var(--dshu-fg); cursor: pointer; white-space: nowrap;
   transition: background .15s ease, border-color .15s ease, color .15s ease; }
 .dshu-btn:disabled { opacity: .45; cursor: default; }
-.dshu-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dshu-btn:hover, a.dshu-btn:hover { text-decoration: none; }
+.dshu-btn:focus-visible { outline: 2px solid var(--dshu-accent); outline-offset: 2px; }
 @media (hover: hover) {
-  .dshu-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-1); border-color: var(--dsw-alias-border-l2); }
+  .dshu-btn:hover:not(:disabled) { background: var(--dshu-surface); border-color: var(--dshu-line-2); }
 }
 .dshu-btn-sm { height: 28px; padding: 0 11px; font-size: 12px; border-radius: 7px; font-weight: 500; }
-.dshu-btn-primary { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-bg-base); font-weight: 600; }
+.dshu-btn-primary { background: var(--dshu-accent); border-color: var(--dshu-accent);
+  color: var(--dshu-on-brand); font-weight: 600; }
 @media (hover: hover) {
-  .dshu-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-brand-primary);
-    border-color: var(--dsw-alias-brand-primary); filter: brightness(1.08); }
+  .dshu-btn-primary:hover:not(:disabled) { background: var(--dshu-accent);
+    border-color: var(--dshu-accent); filter: brightness(1.08); }
 }
-.dshu-btn-upgrade { background: var(--dsw-alias-brand-primary);
-  border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); font-weight: 600; }
+.dshu-btn-upgrade { background: var(--dshu-accent);
+  border-color: var(--dshu-accent); color: var(--dshu-on-brand); font-weight: 600; }
 @media (hover: hover) {
-  .dshu-btn-upgrade:hover:not(:disabled) { background: var(--dsw-alias-brand-primary);
-    border-color: var(--dsw-alias-brand-primary); filter: brightness(1.08); }
+  .dshu-btn-upgrade:hover:not(:disabled) { background: var(--dshu-accent);
+    border-color: var(--dshu-accent); filter: brightness(1.08); }
 }
-.dshu-btn-warn { background: var(--dsw-alias-state-warn-primary);
-  border-color: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-bg-base); font-weight: 600; }
+.dshu-btn-warn { background: var(--dshu-warn);
+  border-color: var(--dshu-warn); color: var(--dshu-warn-fg); font-weight: 600; }
 @media (hover: hover) {
-  .dshu-btn-warn:hover:not(:disabled) { background: var(--dsw-alias-state-warn-primary);
-    border-color: var(--dsw-alias-state-warn-primary); filter: brightness(1.06); }
+  .dshu-btn-warn:hover:not(:disabled) { background: var(--dshu-warn);
+    border-color: var(--dshu-warn); filter: brightness(1.06); }
 }
-.dshu-btn-success { background: var(--dsw-alias-state-success-primary);
-  border-color: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-bg-base); font-weight: 600; }
+.dshu-btn-success { background: var(--dshu-good);
+  border-color: var(--dshu-good); color: var(--dshu-good-fg); font-weight: 600; }
 @media (hover: hover) {
-  .dshu-btn-success:hover:not(:disabled) { background: var(--dsw-alias-state-success-primary);
-    border-color: var(--dsw-alias-state-success-primary); filter: brightness(1.06); }
+  .dshu-btn-success:hover:not(:disabled) { background: var(--dshu-good);
+    border-color: var(--dshu-good); filter: brightness(1.06); }
 }
-.dshu-btn-agent { background: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-primary);
-  color: var(--dsw-alias-bg-base); font-weight: 600; }
+/* "Let DeepSeek handle it": an outline button. Painting the label colour as the
+   background inverts the contrast, and a theme whose label colour is white turns
+   that into white on white — an outline can never do that. */
+.dshu-btn-agent { background: transparent; border-color: var(--dshu-line-2);
+  color: var(--dshu-fg); font-weight: 600; }
 @media (hover: hover) {
-  .dshu-btn-agent:hover:not(:disabled) { background: var(--dsw-alias-label-primary);
-    border-color: var(--dsw-alias-label-primary); filter: brightness(0.9); }
+  .dshu-btn-agent:hover:not(:disabled) { background: var(--dshu-surface-2);
+    border-color: var(--dshu-fg); }
 }
-.dshu-btn-repo { background: var(--dsw-alias-state-success-primary);
-  border-color: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-bg-base); font-weight: 600; }
+.dshu-btn-repo { background: var(--dshu-good);
+  border-color: var(--dshu-good); color: var(--dshu-good-fg); font-weight: 600; }
 @media (hover: hover) {
-  .dshu-btn-repo:hover:not(:disabled) { background: var(--dsw-alias-state-success-primary);
-    border-color: var(--dsw-alias-state-success-primary); filter: brightness(1.06); }
+  .dshu-btn-repo:hover:not(:disabled) { background: var(--dshu-good);
+    border-color: var(--dshu-good); filter: brightness(1.06); }
 }
-.dshu-btn-source { background: var(--dsw-alias-bg-layer-2);
-  border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); font-weight: 600; }
+.dshu-btn-source { background: var(--dshu-surface-2);
+  border-color: var(--dshu-accent); color: var(--dshu-accent); font-weight: 600; }
 @media (hover: hover) {
-  .dshu-btn-source:hover:not(:disabled) { background: var(--dsw-alias-bg-base);
-    border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
+  .dshu-btn-source:hover:not(:disabled) { background: var(--dshu-surface-2);
+    border-color: var(--dshu-accent); color: var(--dshu-accent); }
 }
-.dshu-footer { margin-top: 18px; font-size: 11.5px; color: var(--dsw-alias-label-secondary);
+.dshu-footer { margin-top: 18px; font-size: 11.5px; color: var(--dshu-fg-dim);
   display: flex; justify-content: flex-end; gap: 10px; }
 .dshu-account { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 8px; }
-.dshu-account-line { font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
-.dshu-account-line strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.dshu-account-line { font-size: 12.5px; color: var(--dshu-fg-dim); }
+.dshu-account-line strong { color: var(--dshu-fg); font-weight: 600; }
 .dshu-picker-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  padding: 10px 16px; background: var(--dsw-alias-bg-layer-2);
-  border-top: 1px solid var(--dsw-alias-border-l1); font-size: 12.5px;
-  color: var(--dsw-alias-label-secondary); }
+  padding: 10px 16px; background: var(--dshu-surface-2);
+  border-top: 1px solid var(--dshu-line); font-size: 12.5px;
+  color: var(--dshu-fg-dim); }
 .dshu-picker { max-height: 330px; overflow: auto; }
 .dshu-pick { display: flex; align-items: center; gap: 10px; padding: 8px 16px; font-size: 12.5px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1); }
+  border-bottom: 1px solid var(--dshu-line); }
 .dshu-pick:last-child { border-bottom: 0; }
 .dshu-pick input[type="checkbox"] { width: 15px; height: 15px; flex-shrink: 0;
-  accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
+  accent-color: var(--dshu-accent); cursor: pointer; }
 .dshu-pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dshu-pick-version { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
-.dshu-pick-state { font-size: 11.5px; white-space: nowrap; color: var(--dsw-alias-label-secondary); }
-.dshu-pick-bad { color: var(--dsw-alias-state-warn-primary); }
-.dshu-pick-warn { color: var(--dsw-alias-state-warn-primary); }
+  font-size: 11.5px; color: var(--dshu-fg-dim); }
+.dshu-pick-state { font-size: 11.5px; white-space: nowrap; color: var(--dshu-fg-dim); }
+.dshu-pick-bad { color: var(--dshu-warn); }
+.dshu-pick-warn { color: var(--dshu-warn); }
 .dshu-pick-main { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; }
 .dshu-pick-source { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px;
-  color: var(--dsw-alias-label-secondary); }
-.dshu-pick-good { color: var(--dsw-alias-state-success-primary); }
+  color: var(--dshu-fg-dim); }
+.dshu-pick-good { color: var(--dshu-good); }
 .dshu-picker-actions { display: flex; gap: 10px; padding: 12px 16px; justify-content: flex-end;
-  border-top: 1px solid var(--dsw-alias-border-l1); flex-wrap: wrap; }
-.dshu-note-warn { font-size: 12px; color: var(--dsw-alias-state-warn-primary); }
+  border-top: 1px solid var(--dshu-line); flex-wrap: wrap; }
+.dshu-note-warn { font-size: 12px; color: var(--dshu-warn); }
 .dshu-code { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
 .dshu-code-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.dshu-code-meta { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dshu-code-meta { font-size: 12px; color: var(--dshu-fg-dim); }
 .dshu-code-area { width: 100%; box-sizing: border-box; min-height: 76px; resize: vertical;
-  padding: 9px 11px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary);
+  padding: 9px 11px; border-radius: 8px; border: 1px solid var(--dshu-line);
+  background: var(--dshu-surface-2); color: var(--dshu-fg);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11.5px; line-height: 1.5; word-break: break-all; }
-.dshu-code-area:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.dshu-code-area:focus-visible { outline: 2px solid var(--dshu-accent); outline-offset: 1px; }
 .dshu-origin { display: inline-flex; align-items: center; height: 17px; padding: 0 6px;
-  border-radius: 5px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2);
-  font-size: 10.5px; letter-spacing: .02em; color: var(--dsw-alias-label-secondary); text-transform: lowercase; }
+  border-radius: 5px; border: 1px solid var(--dshu-line); background: var(--dshu-surface-2);
+  font-size: 10.5px; letter-spacing: .02em; color: var(--dshu-fg-dim); text-transform: lowercase; }
 .dshu-guide { margin-top: 6px; padding: 9px 11px; border-radius: 8px;
-  background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1);
-  font-size: 12px; line-height: 1.6; color: var(--dsw-alias-label-secondary); }
-.dshu-guide strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
+  background: var(--dshu-surface-2); border: 1px solid var(--dshu-line);
+  font-size: 12px; line-height: 1.6; color: var(--dshu-fg-dim); }
+.dshu-guide strong { color: var(--dshu-fg); font-weight: 600; }
 .dshu-guide code { display: block; margin-top: 5px; padding: 6px 8px; border-radius: 6px;
-  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary);
+  background: var(--dshu-surface-2); color: var(--dshu-fg);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px;
   white-space: pre-wrap; word-break: break-all; }
 .dshu-guide-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .dshu-sync { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 11px; }
-.dshu-sync-note { font-size: 12.5px; line-height: 1.6; color: var(--dsw-alias-label-secondary); }
+.dshu-sync-note { font-size: 12.5px; line-height: 1.6; color: var(--dshu-fg-dim); }
 .dshu-sync-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .dshu-file { display: none; }
 .dshu-sync-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column;
   gap: 5px; font-size: 12.5px; }
 .dshu-sync-list li { display: flex; gap: 8px; align-items: baseline; }
-.dshu-sync-ok { color: var(--dsw-alias-state-success-primary); }
-.dshu-sync-bad { color: var(--dsw-alias-state-error-primary); }
-.dshu-sync-dim { color: var(--dsw-alias-label-secondary); }
-.dshu-counts { margin-top: 16px; font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
-.dshu-card { margin-top: 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 11px;
-  background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
+.dshu-sync-ok { color: var(--dshu-good); }
+.dshu-sync-bad { color: var(--dshu-danger); }
+.dshu-sync-dim { color: var(--dshu-fg-dim); }
+.dshu-counts { margin-top: 16px; font-size: 12.5px; color: var(--dshu-fg-dim); }
+.dshu-card { margin-top: 16px; border: 1px solid var(--dshu-line); border-radius: 11px;
+  background: var(--dshu-surface); overflow: hidden; }
 .dshu-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 13px 16px; font-size: 16px; font-weight: 600; letter-spacing: .01em;
-  color: var(--dsw-alias-label-primary); border-bottom: 1px solid var(--dsw-alias-border-l1); }
+  color: var(--dshu-fg); border-bottom: 1px solid var(--dshu-line); }
 .dshu-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px 16px; background: var(--dsw-alias-bg-layer-2); font-size: 14px; font-weight: 600;
-  color: var(--dsw-alias-label-primary); border-top: 1px solid var(--dsw-alias-border-l1);
-  border-bottom: 1px solid var(--dsw-alias-border-l1); }
+  padding: 10px 16px; background: var(--dshu-surface-2); font-size: 14px; font-weight: 600;
+  color: var(--dshu-fg); border-top: 1px solid var(--dshu-line);
+  border-bottom: 1px solid var(--dshu-line); }
 .dshu-tabs { display: inline-flex; gap: 3px; padding: 3px; border-radius: 8px;
-  background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l1); }
-.dshu-tab { border: 0; background: transparent; color: var(--dsw-alias-label-secondary);
+  background: var(--dshu-surface-2); border: 1px solid var(--dshu-line); }
+.dshu-tab { border: 0; background: transparent; color: var(--dshu-fg-dim);
   font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 6px; cursor: pointer;
   white-space: nowrap; }
-.dshu-tab:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
-.dshu-tab-on { background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); }
+.dshu-tab:focus-visible { outline: 2px solid var(--dshu-accent); outline-offset: 1px; }
+.dshu-tab-on { background: var(--dshu-accent); color: var(--dshu-on-brand); }
 .dshu-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 4px 20px; padding: 8px 16px 14px; }
 /* One row of switches: the interval moved up into the card head. */
@@ -1609,17 +1670,17 @@ window.__ModuleLoader__.load({
 .dshu-settings-row .dshu-field-hint { flex: 1 0 100%; margin: 0; }
 .dshu-head-right { display: inline-flex; align-items: center; gap: 12px; font-weight: 400; }
 .dshu-headselect { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px;
-  color: var(--dsw-alias-label-secondary); cursor: pointer; }
-.dshu-headselect select { height: 26px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+  color: var(--dshu-fg-dim); cursor: pointer; }
+.dshu-headselect select { height: 26px; border-radius: 7px; border: 1px solid var(--dshu-line);
+  background: var(--dshu-surface-2); color: var(--dshu-fg);
   font-size: 12.5px; padding: 0 6px; cursor: pointer; }
 .dshu-field { display: flex; align-items: center; gap: 9px; padding: 7px 0; font-size: 13px; }
 .dshu-field label { cursor: pointer; }
-.dshu-field input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
-.dshu-field select { height: 30px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+.dshu-field input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--dshu-accent); cursor: pointer; }
+.dshu-field select { height: 30px; border-radius: 8px; border: 1px solid var(--dshu-line);
+  background: var(--dshu-surface-2); color: var(--dshu-fg);
   font-size: 13px; padding: 0 8px; cursor: pointer; }
-.dshu-field-hint { grid-column: 1 / -1; margin: 0 0 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dshu-field-hint { grid-column: 1 / -1; margin: 0 0 4px; font-size: 12px; color: var(--dshu-fg-dim); }
 /* Sliding switch: the checkbox stays in the DOM for keyboard and screen readers.
    On: brand track darkened by a flat overlay (so it reads blue without glowing)
    with the theme background as the knob, which stays legible in either theme. */
@@ -1627,37 +1688,42 @@ window.__ModuleLoader__.load({
   padding: 7px 0; cursor: pointer; user-select: none; }
 .dshu-switch input { position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; pointer-events: none; }
 .dshu-switch-track { position: relative; flex: none; width: 40px; height: 22px; border-radius: 11px;
-  background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dshu-surface-2); border: 1px solid var(--dshu-line);
   transition: background-color .16s ease, border-color .16s ease; }
 .dshu-switch-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
-  border-radius: 50%; background: var(--dsw-alias-label-secondary);
+  border-radius: 50%; background: var(--dshu-fg-dim);
   transition: transform .16s ease, background .16s ease; }
 .dshu-switch input:checked + .dshu-switch-track {
-  background-color: var(--dsw-alias-brand-primary);
+  background-color: var(--dshu-accent);
   background-image: linear-gradient(rgba(0, 0, 0, .18), rgba(0, 0, 0, .18));
-  border-color: var(--dsw-alias-brand-primary); }
+  border-color: var(--dshu-accent); }
 .dshu-switch input:checked + .dshu-switch-track::after {
-  transform: translateX(18px); background: var(--dsw-alias-bg-base);
+  transform: translateX(18px); background: var(--dsw-alias-bg-layer-1, #232324);
   box-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
-.dshu-switch input:focus-visible + .dshu-switch-track { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dshu-switch input:focus-visible + .dshu-switch-track { outline: 2px solid var(--dshu-accent); outline-offset: 2px; }
 .dshu-switch input:disabled + .dshu-switch-track { opacity: .45; }
-.dshu-switch-text { font-size: 13px; color: var(--dsw-alias-label-primary); }
-.dshu-saved { font-size: 12px; color: var(--dsw-alias-state-success-primary); }
-.dshu-hostnote { font-size: 11.5px; color: var(--dsw-alias-state-warn-primary); max-width: 260px;
+.dshu-switch-text { font-size: 13px; color: var(--dshu-fg); }
+.dshu-saved { font-size: 12px; color: var(--dshu-good); }
+.dshu-hostnote { font-size: 11.5px; color: var(--dshu-warn); max-width: 260px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dshu-grouphead { display: flex; align-items: center; gap: 8px; padding: 10px 16px;
-  font-size: 15px; font-weight: 600; color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-layer-2); border-bottom: 1px solid var(--dsw-alias-border-l1); }
+  font-size: 15px; font-weight: 600; color: var(--dshu-fg);
+  background: var(--dshu-surface-2); border-bottom: 1px solid var(--dshu-line); }
 .dshu-groupcount { font-weight: 400; opacity: .8; }
-.dshu-row { display: grid; grid-template-columns: minmax(0,1fr) 96px 96px minmax(112px, max-content) minmax(260px, max-content);
-  gap: 14px; align-items: start; padding: 11px 16px; font-size: 13px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1); }
+/* Selection column, then the five data columns. The action column wraps instead of
+   overflowing: several buttons on a narrow panel used to slide under the status
+   text, which is what made the row look overlapped. */
+.dshu-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) 72px 72px 132px minmax(200px, 268px);
+  gap: 12px; align-items: start; padding: 11px 16px; font-size: 13px;
+  border-bottom: 1px solid var(--dshu-line); }
+.dshu-pick { display: flex; align-items: center; justify-content: center; padding-top: 2px; }
+.dshu-pick input { width: 14px; height: 14px; margin: 0; accent-color: var(--dshu-accent); cursor: pointer; }
 /* Top-aligned so a row with several meta lines keeps its version and status on the
    same line as the name; only the button block centres in the taller row. */
 .dshu-row > .dshu-version, .dshu-row > .dshu-chip { padding-top: 1px; }
 .dshu-row > .dshu-rowactions { align-self: center; }
 .dshu-row:last-child { border-bottom: 0; }
-.dshu-row-head { font-size: 12px; color: var(--dsw-alias-label-secondary); padding-top: 9px; padding-bottom: 9px; }
+.dshu-row-head { font-size: 12px; color: var(--dshu-fg-dim); padding-top: 9px; padding-bottom: 9px; }
 .dshu-nameblock { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 /* Badge and name share the first line, so the version and status columns line up
    with the name instead of the badge above it. */
@@ -1665,90 +1731,101 @@ window.__ModuleLoader__.load({
 .dshu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .dshu-version { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
-  color: var(--dsw-alias-label-secondary); }
-.dshu-link { color: var(--dsw-alias-label-primary); text-decoration: none; }
-.dshu-link:hover { color: var(--dsw-alias-brand-primary); text-decoration: underline; }
-.dshu-link:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 3px; }
+  color: var(--dshu-fg-dim); }
+.dshu-link { color: var(--dshu-fg); text-decoration: none; }
+.dshu-link:hover { color: var(--dshu-accent); text-decoration: underline; }
+.dshu-link:focus-visible { outline: 2px solid var(--dshu-accent); outline-offset: 2px; border-radius: 3px; }
 .dshu-meta { min-width: 0; display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 11.5px;
-  color: var(--dsw-alias-label-secondary); }
-.dshu-flag-bad { color: var(--dsw-alias-state-error-primary); }
-.dshu-flag-warn { color: var(--dsw-alias-state-warn-primary); }
+  color: var(--dshu-fg-dim); }
+.dshu-flag-bad { color: var(--dshu-danger); }
+.dshu-flag-warn { color: var(--dshu-warn); }
 .dshu-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px;
-  min-width: 0; font-size: 12px; }
-.dshu-note { flex-basis: 100%; margin-left: 12px; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
-.dshu-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); flex-shrink: 0; }
-.dshu-dot-current { background: var(--dsw-alias-state-success-primary); }
-.dshu-dot-updated { background: var(--dsw-alias-brand-primary); }
-.dshu-dot-skipped { background: var(--dsw-alias-state-warn-primary); }
-.dshu-dot-unknown { background: var(--dsw-alias-state-idle-primary); }
-.dshu-dot-failed { background: var(--dsw-alias-state-error-primary); }
-.dshu-rowactions { display: flex; align-items: center; gap: 7px; justify-content: flex-end;
-  flex-wrap: nowrap; }
-.dshu-tier { height: 24px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+  min-width: 0; max-width: 100%; overflow-wrap: anywhere; font-size: 12px; }
+.dshu-note { flex-basis: 100%; margin-left: 12px; font-size: 11.5px; color: var(--dshu-fg-dim); }
+.dshu-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dshu-idle); flex-shrink: 0; }
+.dshu-dot-current { background: var(--dshu-good); }
+.dshu-dot-updated { background: var(--dshu-accent); }
+.dshu-dot-skipped { background: var(--dshu-warn); }
+.dshu-dot-unknown { background: var(--dshu-idle); }
+.dshu-dot-failed { background: var(--dshu-danger); }
+.dshu-rowactions { display: flex; align-items: center; gap: 5px; justify-content: flex-end;
+  flex-wrap: wrap; row-gap: 5px; }
+.dshu-tier { height: 24px; border-radius: 7px; border: 1px solid var(--dshu-line);
+  background: var(--dshu-surface-2); color: var(--dshu-fg);
   font-size: 12px; padding: 0 2px; cursor: pointer; flex: none; }
 .dshu-pager { display: flex; align-items: center; justify-content: flex-end; gap: 12px;
-  padding: 10px 16px 14px; font-size: 12.5px; color: var(--dsw-alias-label-secondary);
-  border-top: 1px solid var(--dsw-alias-border-l1); }
+  padding: 10px 16px 14px; font-size: 12.5px; color: var(--dshu-fg-dim);
+  border-top: 1px solid var(--dshu-line); }
 /* An open/selected toggle: a tinted outline instead of a filled brand block, which
    reads as a bright slab in dark themes. */
-.dshu-btn-on { background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-brand-primary); }
-.dshu-errors { border-color: var(--dsw-alias-state-error-primary); }
-.dshu-errors .dshu-card-head { color: var(--dsw-alias-state-error-primary); }
-.dshu-warn { border-color: var(--dsw-alias-state-warn-primary); }
-.dshu-warn .dshu-card-head { color: var(--dsw-alias-state-warn-primary); }
+.dshu-btn-on { background: var(--dshu-surface-2); border: 1px solid var(--dshu-accent);
+  color: var(--dshu-accent); }
+/* Destructive action: outline until it is armed, filled while waiting for the
+   second click, so it never looks like an ordinary button. */
+.dshu-btn-danger-line { background: transparent; border: 1px solid var(--dshu-danger);
+  color: var(--dshu-danger); }
+.dshu-errors { border-color: var(--dshu-danger); }
+.dshu-errors .dshu-card-head { color: var(--dshu-danger); }
+.dshu-warn { border-color: var(--dshu-warn); }
+.dshu-warn .dshu-card-head { color: var(--dshu-warn); }
 .dshu-error { display: flex; gap: 11px; padding: 11px 16px; font-size: 13px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1); }
+  border-bottom: 1px solid var(--dshu-line); }
 .dshu-error:last-child { border-bottom: 0; }
 .dshu-error-mark { margin-top: 6px; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
-  background: var(--dsw-alias-state-error-primary); }
-.dshu-error-mark-warn { background: var(--dsw-alias-state-warn-primary); }
+  background: var(--dshu-danger); }
+.dshu-error-mark-warn { background: var(--dshu-warn); }
 .dshu-error-body { min-width: 0; flex: 1; }
 .dshu-error-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
-.dshu-error-stage { font-weight: 600; color: var(--dsw-alias-state-error-primary); }
-.dshu-error-stage-warn { color: var(--dsw-alias-state-warn-primary); }
+.dshu-error-stage { font-weight: 600; color: var(--dshu-danger); }
+.dshu-error-stage-warn { color: var(--dshu-warn); }
 .dshu-error-target { min-width: 0; overflow-wrap: anywhere;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
-.dshu-error-message { margin-top: 3px; color: var(--dsw-alias-label-primary); word-break: break-word; }
-.dshu-error-hint { margin-top: 5px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dshu-error-message { margin-top: 3px; color: var(--dshu-fg); word-break: break-word; }
+.dshu-error-hint { margin-top: 5px; font-size: 12px; color: var(--dshu-fg-dim); }
 .dshu-error-side { flex-shrink: 0; align-self: flex-start; }
 .dshu-detail { margin-top: 7px; }
-.dshu-detail summary { cursor: pointer; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dshu-detail summary { cursor: pointer; font-size: 12px; color: var(--dshu-fg-dim); }
 .dshu-error-detail { margin: 6px 0 0; padding: 9px 11px; max-height: 200px; overflow: auto;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px;
-  white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-secondary);
-  background: var(--dsw-alias-bg-layer-2); border-radius: 7px; }
-.dshu-detail-note { margin-top: 4px; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
-.dshu-hint { margin-top: 14px; font-size: 13px; color: var(--dsw-alias-label-secondary);
+  white-space: pre-wrap; word-break: break-word; color: var(--dshu-fg-dim);
+  background: var(--dshu-surface-2); border-radius: 7px; }
+.dshu-detail-note { margin-top: 4px; font-size: 11.5px; color: var(--dshu-fg-dim); }
+.dshu-hint { margin-top: 14px; font-size: 13px; color: var(--dshu-fg-dim);
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.dshu-hint-strong { color: var(--dsw-alias-brand-primary); }
-.dshu-offline { border-color: var(--dsw-alias-state-warn-primary); }
-.dshu-offline .dshu-card-head { color: var(--dsw-alias-state-warn-primary); }
+.dshu-hint-strong { color: var(--dshu-accent); }
+.dshu-offline { border-color: var(--dshu-warn); }
+.dshu-offline .dshu-card-head { color: var(--dshu-warn); }
 .dshu-offline-body { padding: 11px 16px; display: flex; gap: 12px; align-items: center;
   justify-content: space-between; flex-wrap: wrap; }
 .dshu-offline-reason { min-width: 0; overflow-wrap: anywhere;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
-  color: var(--dsw-alias-label-secondary); }
+  color: var(--dshu-fg-dim); }
 .dshu-source { display: flex; justify-content: space-between; gap: 14px; padding: 11px 16px;
-  font-size: 13px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+  font-size: 13px; border-bottom: 1px solid var(--dshu-line); }
 .dshu-source:last-child { border-bottom: 0; }
 .dshu-source-text { min-width: 0; }
 .dshu-source-url { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px; color: var(--dsw-alias-label-secondary); word-break: break-all; }
-.dshu-empty { padding: 20px 16px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+  font-size: 12px; color: var(--dshu-fg-dim); word-break: break-all; }
+.dshu-empty { padding: 20px 16px; font-size: 13px; color: var(--dshu-fg-dim); }
 .dshu-input { height: 30px; padding: 0 10px; border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-primary); font-size: 12.5px; min-width: 260px; }
-.dshu-input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+  border: 1px solid var(--dshu-line); background: var(--dshu-surface-2);
+  color: var(--dshu-fg); font-size: 12.5px; min-width: 260px; }
+.dshu-input:focus-visible { outline: 2px solid var(--dshu-accent); outline-offset: 1px; }
 .dshu-source-manage { display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-  padding: 11px 16px; border-top: 1px solid var(--dsw-alias-border-l1); }
-.dshu-source-manage-title { font-size: 12.5px; color: var(--dsw-alias-label-secondary);
+  padding: 11px 16px; border-top: 1px solid var(--dshu-line); }
+.dshu-source-manage-title { font-size: 12.5px; color: var(--dshu-fg-dim);
   margin-right: 4px; white-space: nowrap; }
+/* Narrower panels keep the five columns, just tighter: the columns must stay on one
+   line or the versions drift under the name and every row looks ragged. */
 @media (max-width: 900px) {
-  .dshu-row { grid-template-columns: minmax(0,1fr) auto; row-gap: 6px; }
+  .dshu-row { grid-template-columns: 24px minmax(0, 1fr) 68px 68px 108px minmax(170px, 220px); gap: 8px; }
+  .dshu-rowactions { gap: 5px; }
+  .dshu-version { font-size: 11.5px; }
+}
+@media (max-width: 640px) {
+  .dshu-row { grid-template-columns: 24px minmax(0,1fr) auto; row-gap: 6px; }
   .dshu-row-head { display: none; }
-  .dshu-row > :nth-child(2), .dshu-row > :nth-child(3) { grid-row: 2; }
+  .dshu-row > :nth-child(3), .dshu-row > :nth-child(4) { grid-row: 2; }
   .dshu-rowactions { grid-column: 1 / -1; justify-content: flex-start; }
 }
 @media (max-width: 640px) {
@@ -1809,8 +1886,8 @@ window.__ModuleLoader__.load({
                 width: 7,
                 height: 7,
                 borderRadius: '50%',
-                background: 'var(--dsw-alias-state-error-primary)',
-                boxShadow: '0 0 0 1.5px var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-base))',
+                background: '#dc2626',
+                boxShadow: '0 0 0 1.5px var(--dsw-specific-sidebar-fill, transparent)',
               },
             })
           : null,
@@ -1824,7 +1901,7 @@ window.__ModuleLoader__.load({
                 width: 5,
                 height: 5,
                 borderRadius: '50%',
-                background: 'var(--dsw-alias-brand-primary)',
+                background: '#4a63c8',
                 opacity: 0.9,
               },
             })
@@ -1839,8 +1916,8 @@ window.__ModuleLoader__.load({
                 width: 6,
                 height: 6,
                 borderRadius: '50%',
-                background: 'var(--dsw-alias-state-warn-primary)',
-                boxShadow: '0 0 0 1.5px var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-base))',
+                background: '#c2760c',
+                boxShadow: '0 0 0 1.5px var(--dsw-specific-sidebar-fill, transparent)',
               },
             })
           : null,
@@ -1935,7 +2012,7 @@ window.__ModuleLoader__.load({
     }
 
     /** One plugin row: identity, versions, health, and its own actions. */
-    function PluginRow({ row, busyKey, running, profileDir }) {
+    function PluginRow({ row, busyKey, running, profileDir, selected, onSelect, pickMode }) {
       const name = text(row.name);
       const links = row.links ?? {};
       const intro = text(links.intro);
@@ -1982,6 +2059,8 @@ window.__ModuleLoader__.load({
         text(row.note) === 'alias-manual';
       const [copied, setCopied] = React.useState(false);
       const [agentCopied, setAgentCopied] = React.useState(false);
+      /** Armed uninstall: first click arms, second click removes. */
+      const [confirmKill, setConfirmKill] = React.useState(false);
       const command = [
         profileDir ? `cd "${profileDir}"` : 'cd <profile 目录>',
         ...(missing.length > 0 ? [`pnpm add ${missing.join(' ')}`] : []),
@@ -1990,6 +2069,24 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'dshu-row' },
+        h(
+          'span',
+          { className: 'dshu-pick' },
+          // The per-row box only exists while bulk selection is on: the header box
+          // turns the mode on (and selects everything), and turning it off hides
+          // every row box again.
+          pickMode && !isSelf
+            ? h('input', {
+                type: 'checkbox',
+                checked: Boolean(selected),
+                disabled: anyBusy,
+                title: translate('panel.pickHint'),
+                onChange: (event) => {
+                  onSelect(name, event.target.checked);
+                },
+              })
+            : null,
+        ),
         h(
           'div',
           { className: 'dshu-nameblock' },
@@ -2203,6 +2300,33 @@ window.__ModuleLoader__.load({
                 },
                 translate('link.local'),
               ),
+          // Two-step destructive action: the first click arms it, the second one
+          // removes the bundle. Arming expires so a stray click cannot linger.
+          isSelf
+            ? null
+            : h(
+                'button',
+                {
+                  type: 'button',
+                  className: `dshu-btn dshu-btn-sm ${confirmKill ? 'dshu-btn-danger' : 'dshu-btn-danger-line'}`,
+                  disabled: anyBusy,
+                  title: confirmKill
+                    ? translate('action.uninstallArmHint')
+                    : translate('action.uninstallHint'),
+                  onClick: () => {
+                    if (!confirmKill) {
+                      setConfirmKill(true);
+                      setTimeout(() => setConfirmKill(false), 5000);
+                      return;
+                    }
+                    setConfirmKill(false);
+                    void runAction(name, 'uninstall');
+                  },
+                },
+                confirmKill
+                  ? translate('action.uninstallArm')
+                  : translate('action.uninstall'),
+              ),
         ),
       );
     }
@@ -2339,6 +2463,26 @@ window.__ModuleLoader__.load({
     function UpdaterPage() {
       const state = useStore();
       const started = React.useRef(false);
+      /**
+       * Pick the colour scheme from the theme itself: a light theme has dark body
+       * text, a dark theme has light body text. Reading the resolved colour beats
+       * trusting prefers-color-scheme, which the in-app theme does not have to follow.
+       */
+      const probeScheme = () => {
+        const page = document.querySelector('.dshu-page');
+        if (!page) return;
+        const probe = document.createElement('span');
+        probe.style.cssText = 'position:absolute;left:-9999px;top:0;color:var(--dshu-fg)';
+        page.appendChild(probe);
+        const resolved = getComputedStyle(probe).color;
+        probe.remove();
+        const parts = resolved.match(/[\d.]+/g);
+        if (!parts) return;
+        const [r, g, b] = parts.slice(0, 3).map(Number);
+        const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+        const scheme = luminance > 0.5 ? 'light' : 'dark';
+        if (page.dataset.scheme !== scheme) page.dataset.scheme = scheme;
+      };
       const [sourceDraft, setSourceDraft] = React.useState('');
       /** URL whose diagnosis prompt was just copied, shown as a short confirmation. */
       const [sourceCopied, setSourceCopied] = React.useState('');
@@ -2362,9 +2506,16 @@ window.__ModuleLoader__.load({
         // A fresh visit also starts from the initial view: no code left over from
         // last time, no expanded import box, first page of the list.
         commit({ syncCode: null, codeCopied: false, showImport: false, codeInput: '', page: 1 });
+        // The theme can change at any time, so the scheme is re-read whenever the
+        // panel mounts and after every report refresh (the effect below).
+        requestAnimationFrame(probeScheme);
         void readStatus();
         void refreshAccount();
       }, []);
+
+      React.useEffect(() => {
+        requestAnimationFrame(probeScheme);
+      });
 
       const live = state.report;
       const liveRows = live ? (live.plugins ?? []).length || (live.errors ?? []).length : 0;
@@ -2412,6 +2563,39 @@ window.__ModuleLoader__.load({
         else if (status === 'current') counts.current += 1;
         else if (status === 'unknown') counts.unknown += 1;
       }
+
+      // Bulk selection: every row except the updater itself can be ticked, and the
+      // header checkbox reflects whether all of them are.
+      const selectedSet = new Set(state.selected ?? []);
+      const selectable = plugins
+        .filter((row) => text(row.category) !== 'self')
+        .map((row) => text(row.name));
+      const toggleSelect = (name, on) => {
+        const next = new Set(selectedSet);
+        if (on) next.add(name);
+        else next.delete(name);
+        commit({ selected: [...next] });
+      };
+      /** Uninstall one by one: the Host serialises package work, so this must await. */
+      const uninstallSelected = async () => {
+        const targets = selectable.filter((n) => selectedSet.has(n));
+        if (targets.length === 0) return;
+        commit({ actionBusy: 'uninstall-all' });
+        try {
+          for (const target of targets) {
+            try {
+              const body = await postJson(ACTION_URL, { name: target, action: 'uninstall' });
+              commit({ report: body.report, lastAction: body.action });
+            } catch (error) {
+              commit({ error: describe(error), errorSource: 'action' });
+              break;
+            }
+          }
+          commit({ selected: [] });
+        } finally {
+          commit({ actionBusy: null });
+        }
+      };
 
       // Category groups, ordered by the selected sort mode.
       const sortMode = SORT_MODES.includes(text(state.sortMode)) ? state.sortMode : 'default';
@@ -3365,6 +3549,23 @@ window.__ModuleLoader__.load({
                   ),
                 ),
               ),
+              selectedSet.size > 0
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dshu-btn dshu-btn-danger dshu-btn-sm',
+                      disabled: Boolean(state.actionBusy) || running,
+                      title: translate('panel.uninstallSelectedHint'),
+                      onClick: () => {
+                        void uninstallSelected();
+                      },
+                    },
+                    state.actionBusy === 'uninstall-all'
+                      ? translate('panel.uninstalling')
+                      : translate('panel.uninstallSelected', { n: selectedSet.size }),
+                  )
+                : null,
               h(
               'button',
               {
@@ -3406,6 +3607,21 @@ window.__ModuleLoader__.load({
                 h(
                   'div',
                   { className: 'dshu-row dshu-row-head' },
+                  h(
+                    'span',
+                    { className: 'dshu-pick' },
+                    // This box switches bulk mode on (selecting everything) and off
+                    // (hiding every row box again).
+                    h('input', {
+                      type: 'checkbox',
+                      checked: Boolean(state.pickMode),
+                      title: translate('panel.selectAll'),
+                      onChange: (event) => {
+                        const on = event.target.checked;
+                        commit({ pickMode: on, selected: on ? selectable : [] });
+                      },
+                    }),
+                  ),
                   h('span', null, translate('panel.col.name')),
                   h('span', null, translate('panel.col.current')),
                   h('span', null, translate('panel.col.latest')),
@@ -3433,6 +3649,9 @@ window.__ModuleLoader__.load({
                         busyKey: state.actionBusy,
                         running,
                         profileDir: text(display && display.runtime && display.runtime.profileDir),
+                        selected: selectedSet.has(text(row.name)),
+                        onSelect: toggleSelect,
+                        pickMode: Boolean(state.pickMode),
                       }),
                     ),
                   ),
