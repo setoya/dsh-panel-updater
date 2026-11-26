@@ -1,0 +1,76 @@
+{
+  "author": "setoya",
+  "description": {
+    "en": "Checks every installed plugin and plugin source on open, updates silently, reports dependency and extension problems with one-click repairs, uninstalls plugins one by one or in bulk, follows the theme palette (status colours stay red/orange/green), and carries the whole setup to another device as a sync code.",
+    "zh": "打开即检查全部插件与插件源、静默更新；依赖与扩展出问题时标出阶段并可一键修；可按多选逐个卸载插件；配色跟随主题（状态色固定为红/橙/绿）；还能用同步码把整套配置带到另一台设备。"
+  },
+  "versions": [
+    {
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
+      "publishTimestamp": 1795703843,
+      "version": "1.0.6",
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.3.0"
+      }
+    },
+    {
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
+      "publishTimestamp": 1795673864,
+      "version": "1.0.5",
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.3.0"
+      }
+    },
+    {
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.3.0"
+      },
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
+      "version": "1.0.1",
+      "publishTimestamp": 1795232950
+    },
+    {
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.3.0"
+      },
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
+      "version": "1.0.0",
+      "publishTimestamp": 1795231864
+    }
+  ],
+  "name": "dsh-panel-updater",
+  "homepage": "https://github.com/setoya/dsh-panel-updater",
+  "title": {
+    "en": "Updater",
+    "zh": "更新器"
+  },
+  "repository": {
+    "url": "https://github.com/setoya/dsh-panel-updater"
+  },
+  "metadata": {
+    "category": "tools",
+    "keywords": [
+      "deepseek-harness",
+      "dsh",
+      "dsh-plugin",
+      "plugin-manager",
+      "updater",
+      "dependencies",
+      "sync"
+    ],
+    "sortKeys": {},
+    "labels": []
+  }
+}
