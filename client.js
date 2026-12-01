@@ -40,6 +40,8 @@ window.__ModuleLoader__.load({
     /** Rows per page offered in the plugin card head. */
     const PAGE_SIZES = [10, 20, 30];
     const DEFAULT_PAGE_SIZE = 20;
+    /** A report older than this is re-checked when the panel opens. */
+    const STALE_REPORT_MINUTES = 5;
     /** Sort choices for the plugin list; `default` keeps the actionable rows first. */
     const SORT_MODES = ['default', 'name', 'install-new', 'install-old'];
 
@@ -1054,6 +1056,7 @@ window.__ModuleLoader__.load({
       lines.push(
         '完成后请告诉我：执行了什么命令、是否成功、插件当前的实际版本、以及它是否恢复正常。',
         '回报时请说明磁盘上的实际版本，不要用这段文字里的快照版本作为依据。',
+      '处理完成后回到更新器面板（重新打开即可）：报告超过 5 分钟会自动重新检查，看到的将是处理后的状态。',
       );
       return lines.join('\n');
     };
@@ -2509,7 +2512,17 @@ window.__ModuleLoader__.load({
         // The theme can change at any time, so the scheme is re-read whenever the
         // panel mounts and after every report refresh (the effect below).
         requestAnimationFrame(probeScheme);
-        void readStatus();
+        void readStatus().then((report) => {
+          // A hand-off to DeepSeek happens in another conversation: it can upgrade,
+          // install a peer or remove a plugin behind this panel's back. Reading the
+          // stored report alone would keep showing the state from before that work,
+          // so a stale report triggers one silent re-check on open.
+          const finished = Number(report?.finishedAt) || 0;
+          const ageMinutes = (Date.now() - finished) / 60000;
+          if (!report || finished === 0 || ageMinutes > STALE_REPORT_MINUTES) {
+            void runCheck();
+          }
+        });
         void refreshAccount();
       }, []);
 
@@ -2551,8 +2564,14 @@ window.__ModuleLoader__.load({
       const warningRows = visibleErrors.filter((row) => text(row.severity) === 'warning');
       const plugins = (display && display.plugins) || [];
       const profileDir = text(display && display.runtime && display.runtime.profileDir);
+      // Only rows that can actually be installed count towards "upgrade all": a
+      // release the Host already refused is not an upgrade waiting to happen.
       const upgradable = plugins.filter(
-        (row) => text(row.name) !== 'dsh-panel-updater' && text(row.to) && text(row.to) !== text(row.from),
+        (row) =>
+          text(row.name) !== 'dsh-panel-updater' &&
+          text(row.note) !== 'incompatible-host' &&
+          text(row.to) &&
+          text(row.to) !== text(row.from),
       );
       const sources = (display && display.sources) || [];
       const counts = { checked: 0, updated: 0, current: 0, unknown: 0 };
