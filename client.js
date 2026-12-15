@@ -2521,7 +2521,12 @@ window.__ModuleLoader__.load({
           // so a stale report triggers one silent re-check on open.
           const finished = Number(report?.finishedAt) || 0;
           const ageMinutes = (Date.now() - finished) / 60000;
-          if (!report || finished === 0 || ageMinutes > STALE_REPORT_MINUTES) {
+          // `updated` is the previous run's transient verdict. After a page reload —
+          // exactly what the reload banner asks for — it would keep the banner alive
+          // and the rows marked "updated" until the user pressed Check by hand. One
+          // silent cycle settles them to "current" on its own.
+          const justUpdated = (report?.plugins ?? []).some((row) => text(row.status) === 'updated');
+          if (!report || finished === 0 || ageMinutes > STALE_REPORT_MINUTES || justUpdated) {
             void runCheck();
           }
         });

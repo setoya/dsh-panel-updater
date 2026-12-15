@@ -1,10 +1,21 @@
 {
   "author": "setoya",
   "description": {
-    "en": "Checks every installed plugin and plugin source on open, updates silently, reports dependency and extension problems with one-click repairs, uninstalls plugins one by one or in bulk, follows the theme palette (status colours stay red/orange/green), and carries the whole setup to another device as a sync code.",
-    "zh": "打开即检查全部插件与插件源、静默更新；依赖与扩展出问题时标出阶段并可一键修；可按多选逐个卸载插件；配色跟随主题（状态色固定为红/橙/绿）；还能用同步码把整套配置带到另一台设备。"
+    "en": "Checks installed plugins and plugin sources in the background, updates silently, tracks GitHub releases for local installs, upgrades npm alias installs, reports dependency and extension problems with one-click repairs, uninstalls plugins one by one or in bulk, follows the theme palette (status colours stay red/orange/green), and carries the whole setup to another device as a sync code.",
+    "zh": "后台检查已安装插件与插件源、发现新版静默更新；本地安装可追踪 GitHub Release、npm 别名也能升级；依赖与扩展出问题时标出阶段并可一键修；可按多选逐个卸载插件；配色跟随主题（状态色固定为红/橙/绿）；还能用同步码把整套配置带到另一台设备。"
   },
   "versions": [
+    {
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
+      "publishTimestamp": 1797316014,
+      "version": "1.1.0",
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0"
+      }
+    },
     {
       "source": {
         "registry": "https://registry.npmjs.org/",

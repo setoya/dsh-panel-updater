@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Updater",
-    "description": "A sidebar updater entry: every time you open it, it checks all installed plugins and plugin sources and updates them silently. Any failing step leaves a red dot in the sidebar and names the stage, target, and raw diagnostic in the panel."
+    "description": "A sidebar updater: checks installed plugins and plugin sources in the background at the configured interval and installs newer versions silently; opening the panel re-checks only when the report is older than five minutes. Tracks GitHub releases for local installs and upgrades npm alias installs. Any failing step leaves a notice in the sidebar and names the stage, target, and raw diagnostic in the panel."
   }
 }
