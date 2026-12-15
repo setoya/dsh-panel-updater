@@ -166,6 +166,7 @@ dsh plugin add dsh-panel-updater
 
 - **npm 别名安装**现在也能自动升级（按真实包名查版本，按 `别名@npm:真实包@版本` 安装）
 - **本地安装**（`file:` / `link:`）只要 `package.json` 指向 GitHub 仓库且仓库有 Release，就能追踪 release tag 并下载发布的 `.tgz` 升级；没有 Release 的仍然标「本地安装，无源可拉取」
+- **GitHub 匿名 API 限流**（每小时 60 次）：被限流时该行会标「GitHub 查询被限流，稍后自动重试」，不会反复报警；等 GitHub 的 reset 时间到了会自己再查
 - **官方自带的 bundle**（`@deepseek-ai/*` 等）不出现在列表里——它们随 DSH 安装发布，不归更新器管
 - **普通库依赖**不能作为插件安装，只给可复制的命令
 - **账号快照不是云同步**：DSH 不提供云端配置存储，快照只在本机；跨设备要么用同步码，要么把它放进同步盘

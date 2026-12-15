@@ -75,7 +75,7 @@ window.__ModuleLoader__.load({
     /** Idle poll so the sidebar dot stays truthful without opening the panel. */
     const POLL_MS = 8_000;
     /** Notes that mean "the source could not be asked", not "already newest". */
-    const UNVERIFIED_NOTES = new Set(['not-updatable', 'not-found', 'no-compatible-version']);
+    const UNVERIFIED_NOTES = new Set(['not-updatable', 'not-found', 'no-compatible-version', 'github-rate-limited']);
     const INTERVAL_CHOICES = [15, 30, 60, 120, 240, 480, 720];
     /** Group order in the plugin table. */
     const CATEGORY_ORDER = ['registry', 'local', 'git', 'self'];
@@ -318,6 +318,7 @@ window.__ModuleLoader__.load({
         'note.auto-update-off': '已关闭自动安装',
         'note.deferred': '下次打开面板时安装',
         'note.registry-network': '源请求失败',
+        'note.github-rate-limited': 'GitHub 查询被限流，稍后自动重试',
         'note.registry-error': '源查询异常',
         'note.update-threw': '更新异常',
         'note.alias-manual': 'npm 别名安装，需手动升级',
@@ -571,6 +572,7 @@ window.__ModuleLoader__.load({
         'note.auto-update-off': 'Automatic install is off',
         'note.deferred': 'Installs the next time this panel opens',
         'note.registry-network': 'Source request failed',
+        'note.github-rate-limited': 'GitHub API rate-limited; will retry later',
         'note.registry-error': 'Source lookup failed',
         'note.update-threw': 'Update failed',
         'note.alias-manual': 'npm alias install; upgrade manually',
