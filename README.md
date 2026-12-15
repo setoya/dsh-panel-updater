@@ -34,10 +34,13 @@ dsh plugin add dsh-panel-updater
 
 ### 更新，但不要打扰你
 
-- **打开面板不会触发检查**——只读上一次的结果，秒开不卡
+- **打开面板不会触发检查**——只读上一次的结果，秒开不卡；只有报告超过 5 分钟才会静默重查一次
 - 检查在后台按你设定的间隔静默进行，发现新版本直接装
 - 想手动时：单条「升级」，或标题栏「一键升级（N）」，逐条执行并给出结果
 - **已经是最新时按钮是灰的**，不给你点没用的按钮
+- **本地安装也能追踪**：`file:` / `link:` 安装的插件，只要它的 `package.json` 指向 GitHub 仓库且该仓库发布了 Release，更新器就会查询最新的 release tag 并下载发布的 `.tgz` 来升级
+- **npm 别名也能自动升级**：`name: npm:@scope/real-package` 这种安装，查询和安装都按真实包名走，不再卡在「需手动升级」
+- **更新器会检查自己的新版**（npm 上的 `dsh-panel-updater`），但**永远不会自动替换自身**——那会让面板当场消失。想升级它自己：通过 npm 重装，或（开发模式）在仓库里 `git pull` 后重启
 
 ### 依赖与扩展，真的会查
 
@@ -152,7 +155,7 @@ dsh plugin add dsh-panel-updater
 
 ## 兼容性
 
-- **DSH**：`>=0.2.2-rc.1 <0.3.0`
+- **DSH**：`>=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0`（同一条范围写在 `engines.dsh` 与 `dsh.engines.dsh`，并保留 `dsh.compatibility.dsh`）
 - **平台**：桌面端（Windows / macOS / Linux）与 Web 界面（`dsh.compatibility.profiles = ["desktop","web"]`）
 
 ---
@@ -161,10 +164,12 @@ dsh plugin add dsh-panel-updater
 
 说清楚比藏起来好：
 
-- **npm 别名安装**（`pkg@npm:real@1.2.3`）无法自动升级，会单独标注「npm 别名安装，需手动升级」，并把「源」指向真实发布包
+- **npm 别名安装**现在也能自动升级（按真实包名查版本，按 `别名@npm:真实包@版本` 安装）
+- **本地安装**（`file:` / `link:`）只要 `package.json` 指向 GitHub 仓库且仓库有 Release，就能追踪 release tag 并下载发布的 `.tgz` 升级；没有 Release 的仍然标「本地安装，无源可拉取」
+- **官方自带的 bundle**（`@deepseek-ai/*` 等）不出现在列表里——它们随 DSH 安装发布，不归更新器管
 - **普通库依赖**不能作为插件安装，只给可复制的命令
 - **账号快照不是云同步**：DSH 不提供云端配置存储，快照只在本机；跨设备要么用同步码，要么把它放进同步盘
-- 更新器**不会操作自身**，避免在点击过程中替换掉正在运行的模块
+- 更新器**不会操作自身**（不自动替换），但会检查自己的新版并提示；要更新它：npm 安装用 `dsh plugin add dsh-panel-updater@latest`，开发模式在仓库里 `git pull` 后重启
 
 ---
 
@@ -180,7 +185,7 @@ Every route is admitted through the Host's browser session (`ctx.connection.admi
 dsh plugin add dsh-panel-updater
 ```
 
-Requires DSH `>=0.2.2-rc.1 <0.3.0`, desktop and web.
+Requires DSH `>=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0`, desktop and web.
 
 ---
 

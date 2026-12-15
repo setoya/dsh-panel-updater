@@ -1,6 +1,6 @@
 {
   "name": "dsh-panel-updater",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "Sidebar updater for DeepSeek Harness: checks every installed plugin and plugin source, updates silently, reports dependency and extension problems with one-click repairs, and carries the whole setup to another device as a sync code.",
   "type": "module",
   "license": "MIT",
@@ -40,11 +40,12 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20",
+    "dsh": ">=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0"
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.2.2-rc.1 <0.3.0"
+      "dsh": ">=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -57,7 +58,7 @@
       ]
     },
     "compatibility": {
-      "dsh": ">=0.2.2-rc.1 <0.3.0",
+      "dsh": ">=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0",
       "profiles": [
         "desktop",
         "web"

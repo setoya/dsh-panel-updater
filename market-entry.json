@@ -10,6 +10,17 @@
         "registry": "https://registry.npmjs.org/",
         "type": "npm"
       },
+      "publishTimestamp": 1797314319,
+      "version": "1.0.9",
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0"
+      }
+    },
+    {
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
       "publishTimestamp": 1796103838,
       "version": "1.0.8",
       "engines": {
