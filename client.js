@@ -1077,7 +1077,7 @@ window.__ModuleLoader__.load({
         `- 更新器记录的失败原因：${reason}`,
         ``,
         `请依次确认：`,
-        `1. 网络是否可达：curl -sS -m 10 -o /dev/null -w '%{http_code}' "${url}"`,
+        `1. 网络是否可达：curl -sS -m 10 -I "${url}" | head -n 1`,
         `2. 返回的是不是 JSON 索引：curl -sS -m 10 "${url}" | head -c 300`,
         `3. 是否需要 Referer / User-Agent / 鉴权，或地址已改路径`,
         `4. 如果确认该源已废弃，建议我在更新器里移除它`,
