@@ -171,7 +171,6 @@ window.__ModuleLoader__.load({
         'row.depsHow': '缺依赖意味着插件要用的库不在运行环境里。点开看怎么补。',
         'row.depsWhy':
           '插件不自己打包这些库，而是要求运行环境提供（peerDependencies）。必需依赖缺失时，插件可能加载失败或功能报错；可选依赖缺失只影响用到它的那部分功能。',
-        'row.depsManual': '这个依赖不在插件市场，需要在 profile 目录里手动安装。',
         'row.depsCommand': '在终端里执行：',
         'row.depsCopy': '复制命令',
         'row.depsCopied': '已复制',
@@ -324,6 +323,7 @@ window.__ModuleLoader__.load({
         'note.registry-error': '源查询异常',
         'note.update-threw': '更新异常',
         'note.alias-manual': 'npm 别名安装，需手动升级',
+        'note.version-ignored': '已忽略此版本，不会自动安装',
         'stage.registry': '源查询',
         'stage.update': '更新',
         'stage.list-bundles': '读取插件清单',
@@ -427,7 +427,6 @@ window.__ModuleLoader__.load({
         'row.depsHow': 'A missing dependency is a library the plugin expects the runtime to provide.',
         'row.depsWhy':
           'Plugins do not bundle these libraries; they require the runtime to provide them (peerDependencies). A missing required peer can break loading or the feature that calls it; a missing optional peer only disables that extra.',
-        'row.depsManual': 'This dependency is not in the plugin market; install it in the profile directory.',
         'row.depsCommand': 'Run in a terminal:',
         'row.depsCopy': 'Copy command',
         'row.depsCopied': 'Copied',
@@ -580,6 +579,7 @@ window.__ModuleLoader__.load({
         'note.registry-error': 'Source lookup failed',
         'note.update-threw': 'Update failed',
         'note.alias-manual': 'npm alias install; upgrade manually',
+        'note.version-ignored': 'This version is ignored and will not be installed automatically',
         'stage.registry': 'Source lookup',
         'stage.update': 'Update',
         'stage.list-bundles': 'Reading the plugin list',
@@ -951,12 +951,12 @@ window.__ModuleLoader__.load({
     };
 
     /** Upgrade, repair, or install the dependencies of one plugin. */
-    const runAction = async (name, action) => {
+    const runAction = async (name, action, extra = {}) => {
       const key = `${name}:${action}`;
       if (store.actionBusy) return null;
       commit({ actionBusy: key, lastAction: null });
       try {
-        const body = await postJson(ACTION_URL, { name, action });
+        const body = await postJson(ACTION_URL, { name, action, ...extra });
         const clear = store.errorSource === 'action' ? { error: null, errorSource: null } : {};
         const outcome = body.action ?? { ok: true, name, action };
         commit({ report: body.report, lastAction: { ...outcome, name: outcome.name ?? name, action, at: Date.now() }, ...clear });
@@ -1546,6 +1546,9 @@ window.__ModuleLoader__.load({
       // one cycle (deferred). A known newer version is still actionable by
       // hand, so it must not inherit the dim "skipped" state.
       const newer = text(row?.to) && text(row?.to) !== text(row?.from);
+      // Releasing a held version restores its updater prompt. Be defensive
+      // with reports produced by older Hosts that marked it "current".
+      if (status === 'current' && newer) return 'available';
       if (status === 'skipped' && newer && ['auto-update-off', 'deferred'].includes(text(row?.note))) return 'available';
       return status;
     };
@@ -1615,7 +1618,7 @@ window.__ModuleLoader__.load({
       color-scheme: dark;
       box-sizing: border-box;
       width: 100%;
-      max-width: 1000px;
+      max-width: 1120px;
       margin: 0 auto;
       padding: 30px 44px 34px;
       position: relative;
@@ -2004,7 +2007,7 @@ window.__ModuleLoader__.load({
     /* ---- v1.1.2: real component bindings (the draft above was a standalone mockup) ---- */
     /* The Host gives the panel one fixed-height slot but no scroll container.
        Keep the page itself scrollable so wheel/touch and the scrollbar work. */
-    .dshu-page.dsu-shell { height: 100%; max-height: 100%; min-height: 0; padding: 26px 30px 32px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(139, 145, 158, 0.45) transparent; }
+    .dshu-page.dsu-shell { height: 100%; max-height: 100%; min-height: 0; padding: 26px 24px 32px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(139, 145, 158, 0.45) transparent; }
     .dsu-shell button, .dsu-shell select, .dsu-shell textarea, .dsu-shell input { font-family: inherit; }
     .dsu-shell button { cursor: pointer; }
     .dsu-shell button:disabled { cursor: default; }
@@ -2063,15 +2066,20 @@ window.__ModuleLoader__.load({
     .dshu-page[data-scheme='light'] .dsu-status.tone-good .dsu-sline { color: #3d4758; }
     .dsu-dot.dim { background: #737b89; }
     .dsu-snote { padding-left: 13px; font-size: 11px; line-height: 1.42; color: var(--dshu-dim); overflow-wrap: anywhere; }
-    .dsu-ops { justify-self: end; width: 100%; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+    .dsu-ops { justify-self: end; width: 100%; display: flex; align-items: center; justify-content: flex-end; gap: 3px; }
     .dsu-ops .dsu-btn.dsu-up, .dsu-ops .dsu-btn.dsu-repair { padding-left: 9px; padding-right: 9px; }
+    .dsu-ops .dsu-btn.dsu-up:disabled, .dsu-ops .dsu-btn.dsu-repair:disabled { padding-left: 6px; padding-right: 6px; }
     /* Uninstall is a row-level action of its own: always visible, never hidden in details. */
-    .dsu-kill { flex: none; height: 27px; padding: 0 8px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--dshu-dim); font-size: 11.5px; font-weight: 520; line-height: 1; white-space: nowrap; transition: color 0.12s, background 0.12s, border-color 0.12s; }
-    .dsu-kill:hover:not(:disabled) { color: #ff9c9c; background: rgba(248, 113, 113, 0.09); border-color: rgba(248, 113, 113, 0.25); }
-    .dsu-kill.armed { color: #ffd0d0; background: rgba(248, 113, 113, 0.2); border-color: rgba(248, 113, 113, 0.52); font-weight: 640; }
+    .dsu-kill { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid rgba(248, 113, 113, 0.30); background: rgba(248, 113, 113, 0.09); color: #ff9c9c; font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap; transition: color 0.12s, background 0.12s, border-color 0.12s; }
+    .dsu-kill svg { width: 12px; height: 12px; flex: none; }
+    .dsu-kill.armed svg { display: none; }
+    .dsu-kill:hover:not(:disabled) { color: #ffd0d0; background: rgba(248, 113, 113, 0.16); border-color: rgba(248, 113, 113, 0.52); }
+    .dsu-kill.armed { color: #ffffff; background: #c81e1e; border-color: #dc2626; font-weight: 650; box-shadow: 0 2px 8px rgba(220, 38, 38, 0.24); }
+    .dsu-kill.armed:hover:not(:disabled) { color: #ffffff; background: #b91c1c; border-color: #b91c1c; }
     .dsu-kill:disabled { opacity: 0.42; }
-    .dshu-page[data-scheme='light'] .dsu-kill:hover:not(:disabled) { color: #b91c1c; background: #fff1f1; border-color: #fecaca; }
-    .dshu-page[data-scheme='light'] .dsu-kill.armed { color: #991b1b; background: #fee2e2; border-color: #f87171; }
+    .dshu-page[data-scheme='light'] .dsu-kill { color: #b91c1c; background: #fff5f5; border-color: #fecaca; }
+    .dshu-page[data-scheme='light'] .dsu-kill:hover:not(:disabled) { color: #991b1b; background: #fee2e2; border-color: #fca5a5; }
+    .dshu-page[data-scheme='light'] .dsu-kill.armed { color: #ffffff; background: #dc2626; border-color: #dc2626; }
     .dsu-btn.dsu-bulk { gap: 5px; padding: 0 11px; color: #ffffff; border-color: #dc2626; background: #dc2626; font-weight: 650; box-shadow: 0 3px 10px rgba(220, 38, 38, 0.22); }
     .dsu-btn.dsu-bulk:hover:not(:disabled) { color: #ffffff; border-color: #b91c1c; background: #b91c1c; }
     .dsu-btn.dsu-bulk.on { color: #ffffff; border-color: #f87171; background: #b42318; box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.24); }
@@ -2212,24 +2220,11 @@ window.__ModuleLoader__.load({
     .dsu-act { height: 30px; padding: 0 13px; gap: 6px; border-radius: 8px; font-size: 13px; font-weight: 530; }
     .dsu-act svg { width: 12px; height: 12px; }
 
-    /* A narrower Host window leaves roughly 760px for the page (sidebar open).
-       Stack each row there instead of squeezing or truncating the package name. */
-    /* 1000–1239px viewports still leave enough room for one dense line if the
-       trailing columns size to their content instead of using fixed widths. */
-    @media (min-width: 1000px) and (max-width: 1239px) {
-      .dsu-list-head { display: none; }
-      .dsu-row { grid-template-columns: 20px minmax(0, 1fr) auto auto auto 28px; grid-template-areas: 'pick name health vers status ops'; column-gap: 8px; padding: 12px 16px; align-items: center; }
-      .dsu-pkcell { grid-area: pick; min-height: 0; }
-      .dsu-origin-host { grid-area: name; }
-      .dsu-health { grid-area: health; justify-self: end; text-align: right; }
-      .dsu-vers { grid-area: vers; justify-self: end; }
-      .dsu-status { grid-area: status; align-items: flex-end; justify-self: end; max-width: 150px; }
-      .dsu-ops { grid-area: ops; align-self: center; justify-self: end; width: 28px; }
-      .dsu-detail { margin: -1px 12px 11px; }
-    }
-
-    /* Below 1000px the sidebar leaves too little room for six columns. */
-    @media (min-width: 761px) and (max-width: 999px) {
+    /* Below the wide table breakpoint there is not enough room for a name,
+       six columns, and the independent uninstall action on one line. Stack
+       each row with fixed tracks so columns never jump between rows. Status
+       keeps its first line together; health and versions share line two. */
+    @media (min-width: 761px) and (max-width: 1311px) {
       .dsu-list-head { display: none; }
       .dsu-row { grid-template-columns: 20px minmax(0, 1fr) auto auto; grid-template-areas: 'pick name status ops' 'pick health vers vers'; row-gap: 6px; column-gap: 8px; padding: 11px 16px; align-items: center; }
       .dsu-pkcell { grid-area: pick; align-self: start; margin-top: 2px; min-height: 0; }
@@ -2241,13 +2236,24 @@ window.__ModuleLoader__.load({
       .dsu-detail { margin: -1px 12px 11px; }
     }
 
-    @media (min-width: 1240px) {
-      .dsu-list-head, .dsu-row { grid-template-columns: 20px minmax(0, 1fr) 112px 134px 126px 86px; column-gap: 12px; }
+    @media (min-width: 1312px) {
+      /* Give the single-line table the full pane width: two long scoped names
+         and a prerelease target all have to fit together with Uninstall. */
+      .dshu-page.dsu-shell { padding-left: 20px; padding-right: 20px; }
+      .dsu-list-head, .dsu-row { grid-template-columns: 18px minmax(0, 1fr) 90px 138px 160px 158px; column-gap: 7px; }
+      .dsu-list-head { padding-left: 16px; padding-right: 16px; }
+      .dsu-row { padding-left: 16px; padding-right: 16px; }
+      .dsu-detail { margin-left: 56px; margin-right: 16px; }
       .dsu-th.ext, .dsu-th.ver { justify-self: end; }
       .dsu-th.st { justify-self: center; }
       .dsu-th.op { justify-self: start; }
       .dsu-health { justify-self: end; text-align: right; }
-      .dsu-vers { justify-self: end; }
+      /* Keep the version inside its track. Normal versions stay right-aligned;
+         an unusually long prerelease target yields an ellipsis instead of
+         spilling left over the health column. */
+      .dsu-vers { justify-self: end; max-width: 100%; }
+      .dsu-vcur, .dsu-arrow { flex: none; }
+      .dsu-vto { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       .dsu-status { justify-self: center; align-items: center; }
       .dsu-ops { justify-self: start; justify-content: flex-start; }
     }
@@ -2937,6 +2943,8 @@ window.__ModuleLoader__.load({
       const toastTimer = React.useRef(null);
       const [openRows, setOpenRows] = React.useState(() => new Set());
       const [confirmKill, setConfirmKill] = React.useState(null);
+      const [confirmRollback, setConfirmRollback] = React.useState(null);
+      const rollbackTimer = React.useRef(null);
       const [copiedTag, setCopiedTag] = React.useState('');
       const [notice, setNotice] = React.useState(null);
       const [sheet, setSheet] = React.useState(null);
@@ -2997,6 +3005,7 @@ window.__ModuleLoader__.load({
         void refreshAccount();
         return () => {
           if (toastTimer.current) clearTimeout(toastTimer.current);
+          if (rollbackTimer.current) clearTimeout(rollbackTimer.current);
         };
       }, []);
 
@@ -3077,6 +3086,7 @@ window.__ModuleLoader__.load({
         const to = text(row.to);
         const hasNewer = Boolean(to) && to !== from && to !== '—';
         const note = repaired ? '扩展已重新挂载' : text(row.note);
+        const versionIgnored = text(row.note) === 'version-ignored';
         const canUpgrade = hasNewer && !['failed', 'skipped', 'updated', 'repaired'].includes(rawStatus) && !repaired;
         const isSelf = name === 'dsh-panel-updater' || category === 'self';
         const links = row.links || {};
@@ -3090,21 +3100,24 @@ window.__ModuleLoader__.load({
         const needsAgent = canUpgrade || missing.length > 0 || failed > 0 || rawStatus === 'failed' || text(row.note) === 'alias-manual';
         const filter = (rawStatus === 'failed' || failed > 0) && !repaired
           ? 'problem'
-          : !repaired && (['skipped', 'unknown'].includes(rawStatus) || UNVERIFIED_NOTES.has(text(row.note)))
+          : versionIgnored
+            ? 'ignored'
+            : !repaired && (['skipped', 'unknown'].includes(rawStatus) || UNVERIFIED_NOTES.has(text(row.note)))
             ? 'unknown'
             : canUpgrade
               ? 'upgrade'
               : 'current';
         return { row, index, name, category: merged, rawStatus, status, repaired, failed, total, from, to, hasNewer, note, displayNote, canUpgrade, isSelf, links, deps, missing, optionalMissing, installable, origin, blocked, needsAgent, filter };
       });
-      const counts = { all: viewAll.length, upgrade: 0, problem: 0, unknown: 0, current: 0 };
+      const counts = { all: viewAll.length, upgrade: 0, problem: 0, unknown: 0, ignored: 0, current: 0 };
       for (const item of viewAll) counts[item.filter] += 1;
-      const filter = state.filter && ['all', 'upgrade', 'problem', 'unknown', 'current'].includes(state.filter) ? state.filter : 'all';
+      const filter = state.filter && ['all', 'upgrade', 'problem', 'unknown', 'ignored', 'current'].includes(state.filter) ? state.filter : 'all';
       const CHIPS = [
         ['all', '全部', ''],
         ['upgrade', '可更新', 'accent'],
         ['problem', '有问题', 'bad'],
         ['unknown', '未核对', 'dim'],
+        ...(counts.ignored > 0 ? [['ignored', '已忽略', 'dim']] : []),
         ['current', '已是最新', 'good'],
       ];
       const filtered = viewAll.filter((item) => filter === 'all' || item.filter === filter);
@@ -3132,7 +3145,7 @@ window.__ModuleLoader__.load({
       });
       const armKill = (name) => {
         setConfirmKill(name);
-        setTimeout(() => setConfirmKill((current) => (current === name ? null : current)), 3800);
+        setTimeout(() => setConfirmKill((current) => (current === name ? null : current)), 5000);
       };
       const uninstall = async (item) => {
         if (!item || item.isSelf) return;
@@ -3412,6 +3425,9 @@ window.__ModuleLoader__.load({
         const busy = (action) => state.actionBusy === `${name}:${action}`;
         const repairing = busy('repair');
         const repaired = item.repaired;
+        const versionIgnored = text(row.note) === 'version-ignored';
+        const rollback = row.rollback && typeof row.rollback === 'object' && text(row.rollback.from) ? row.rollback : null;
+        const rollbackArmed = confirmRollback === name;
         const tone = status === 'failed' ? 'bad' : status === 'current' || status === 'repaired' || status === 'updated' ? 'good' : status === 'skipped' || status === 'unknown' ? 'dim' : 'accent';
         const repo = text(links.repository);
         const source = text(links.source);
@@ -3431,6 +3447,34 @@ window.__ModuleLoader__.load({
         const actionNodes = [];
         if (canUpgrade && !isSelf) {
           actionNodes.push(h('button', { key: 'up', type: 'button', className: 'dsu-act accent', disabled: anyBusy, title: `${name} → ${to}`, onClick: () => void runAction(name, 'upgrade') }, busy('upgrade') ? '正在升级…' : '升级到此版本'));
+          actionNodes.push(h('button', { key: 'ignore-version', type: 'button', className: 'dsu-act', disabled: anyBusy, title: `忽略 ${name}@${to}；以后发布更新的版本仍会提示`, onClick: async () => {
+            const outcome = await runAction(name, 'ignore-version', { version: to });
+            if (outcome && outcome.ok) flash(`已忽略 ${name} 的 ${to}，以后发布更新的版本仍会提示`, 'ok');
+            else if (outcome && outcome.error) flash(outcome.error, 'bad');
+          } }, busy('ignore-version') ? '正在忽略…' : '忽略此版本'));
+        }
+        if (versionIgnored) {
+          const held = text(row.ignoredVersion) || to;
+          actionNodes.push(h('button', { key: 'restore-version', type: 'button', className: 'dsu-act accent', disabled: anyBusy, title: `恢复接收 ${name}@${held} 的升级提示`, onClick: async () => {
+            const outcome = await runAction(name, 'restore-version', { version: held });
+            if (outcome && outcome.ok) flash(`已恢复 ${name} 的 ${held}，可以重新选择是否升级`, 'ok');
+            else if (outcome && outcome.error) flash(outcome.error, 'bad');
+          } }, busy('restore-version') ? '正在恢复…' : `恢复 ${held}`));
+        }
+        if (rollback && !isSelf) {
+          actionNodes.push(h('button', { key: 'rollback', type: 'button', className: `dsu-act${rollbackArmed ? ' danger' : ''}`, disabled: anyBusy, title: `把 ${name} 从 ${rollback.to} 回滚到 ${rollback.from}`, onClick: async () => {
+            if (!rollbackArmed) {
+              setConfirmRollback(name);
+              if (rollbackTimer.current) clearTimeout(rollbackTimer.current);
+              rollbackTimer.current = setTimeout(() => setConfirmRollback((current) => (current === name ? null : current)), 5000);
+              return;
+            }
+            if (rollbackTimer.current) clearTimeout(rollbackTimer.current);
+            setConfirmRollback(null);
+            const outcome = await runAction(name, 'rollback', { version: rollback.from });
+            if (outcome && outcome.ok) flash(`已将 ${name} 回滚到 ${rollback.from}，${rollback.to} 已忽略，不会自动重装`, 'ok');
+            else if (outcome && outcome.error) flash(`回滚失败：${outcome.error}`, 'bad');
+          } }, busy('rollback') ? '正在回滚…' : rollbackArmed ? `确认回滚到 ${rollback.from}` : `回滚到 ${rollback.from}`));
         }
         if ((rawStatus === 'failed' || canUpgrade || missing.length > 0 || text(row.note) === 'alias-manual') && needsAgent) {
           actionNodes.push(h('button', { key: 'agent', type: 'button', className: 'dsu-act agent', title: translate('action.agentHint'), onClick: () => copyText(buildAgentPrompt(row, profileDir), copyTag, '已复制专属处理指令，粘贴给 DeepSeek 即可') }, h(DsuIcon, { name: 'copy', size: 12 }), copiedTag === copyTag ? '已复制处理指令' : '让 DeepSeek 处理'));
@@ -3445,6 +3489,7 @@ window.__ModuleLoader__.load({
         const detail = open ? h('div', { className: 'dsu-detail' },
           text(row.description) ? h('p', { className: 'dsu-desc' }, text(row.description)) : null,
           h('div', { className: 'dsu-facts' }, factNodes),
+          rollback ? h('div', { className: 'dsu-msg dim', style: { marginBottom: '8px' } }, `通过本面板从 ${rollback.from} 更新到了 ${rollback.to}。可以回滚到旧版本；回滚后 ${rollback.to} 会被忽略，避免自动升级立刻把它装回来。`) : null,
           h('div', { className: 'dsu-actrow' }, actionNodes),
           diagnostic ? h('div', { className: 'dsu-diag' }, diagnostic) : null,
           (failed > 0 && !repaired) || repaired
@@ -3483,14 +3528,17 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsu-vcur' }, from || '—'),
               canUpgrade ? h(React.Fragment, null, h('span', { className: 'dsu-arrow', 'aria-hidden': 'true' }, '→'), h('span', { className: 'dsu-vto' }, to)) : null),
             h('span', { className: `dsu-status tone-${tone}` },
-              h('span', { className: 'dsu-sline' }, h('span', { className: `dsu-dot ${tone === 'good' ? 'good' : tone === 'bad' ? 'bad' : tone === 'accent' ? 'accent' : tone === 'dim' ? 'dim' : 'dim'}` }), h('span', { className: 'dsu-txt' }, statusText(status))),
+              h('span', { className: 'dsu-sline' }, h('span', { className: `dsu-dot ${tone === 'good' ? 'good' : tone === 'bad' ? 'bad' : tone === 'accent' ? 'accent' : tone === 'dim' ? 'dim' : 'dim'}` }), h('span', { className: 'dsu-txt' }, versionIgnored ? '已忽略' : statusText(status))),
               displayNote ? h('span', { className: 'dsu-snote' }, displayNote) : null),
             h('span', { className: 'dsu-ops' },
-              canUpgrade && !isSelf && !pickMode
+              canUpgrade && !isSelf && !pickMode && confirmKill !== name
                 ? h('button', { type: 'button', className: 'dsu-btn dsu-up dsu-sm', disabled: anyBusy, title: `${name} → ${to}`, onClick: () => void runAction(name, 'upgrade') }, busy('upgrade') ? '升级中…' : translate('action.upgrade'))
                 : null,
-              failed > 0 && !repaired && !pickMode
+              failed > 0 && !repaired && !pickMode && confirmKill !== name
                 ? h('button', { type: 'button', className: 'dsu-btn dsu-repair dsu-sm', disabled: anyBusy, title: open ? '收起修复面板' : '展开并修复未加载的扩展', onClick: () => { if (!open) toggleOpen(name); } }, repairing ? '修复中…' : '修复')
+                : null,
+              !pickMode && !isSelf
+                ? h('button', { type: 'button', className: `dsu-kill${confirmKill === name ? ' armed' : ''}`, disabled: anyBusy, title: confirmKill === name ? translate('action.uninstallArmHint') : translate('action.uninstallHint'), 'aria-label': `${confirmKill === name ? translate('action.uninstallArm') : translate('action.uninstall')} ${name}`, 'aria-pressed': confirmKill === name, onClick: () => void uninstall(item) }, h(DsuIcon, { name: 'retire', size: 12 }), confirmKill === name ? translate('action.uninstallArm') : translate('action.uninstall'))
                 : null,
               !pickMode ? h('button', { type: 'button', className: 'dsu-more' + (open ? ' on' : ''), title: open ? '收起详情' : '展开详情', 'aria-label': open ? '收起详情' : '展开详情', onClick: () => toggleOpen(name) }, h(DsuIcon, { name: 'down', size: 15 })) : null),
           ),

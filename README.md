@@ -13,15 +13,14 @@
 
 ---
 
-## 1.1.2 主要变化
+## 1.1.3 主要变化
 
-- 重做面板排版：更大的标题与更清楚的列层级、可点击的分类筛选、每行尾部紧凑聚拢；深色 / 浅色主题与侧栏状态彩点保持一致
-- 重做操作区：升级 / 修复 / 卸载按语义着色；单个卸载为行内独立的红色按钮，两次确认；批量卸载仍是单独的顶部模式
-- 更新、安装或卸载落盘后自动刷新页面；修复扩展只局部刷新状态，不触发整页重载
-- 「同步与自检」合为一个按钮与浮层；同步码生成后自动复制并掩码显示
-- 「插件源」支持多地址粘贴、GitHub 多种写法与 `owner/repo`、七个社区预设；索引超时可沿用缓存并手动重试
-- 云端与本地安装的详情都提供可用的本机位置入口；修复了异步枚举导致 `link:` 插件被白名单误拒的问题
-- 恢复侧栏与面板共用的透明底循环箭头图标；浮层下移，避开 Electron 标题栏的窗口控制按钮
+- **暂缓单个版本**：待升级的插件可在详情里点「忽略此版本」，只跳过这一个版本，以后发布更新的版本仍会提示。顶部新增「已忽略」分类；被暂缓的版本不会被自动安装，想升级时点「恢复此版本」即可
+- **回滚由本面板完成的更新**：普通 registry 安装和 npm 别名安装更新后，详情里会出现「回滚到旧版本」，同样需要二次确认；回滚后会自动暂缓刚退回的新版本，避免自动更新马上又装回来。更新记录只保存在本机
+- **操作区更清晰**：每行的「卸载」恢复为常显的独立红色按钮，第一次点变成红底白字「确认」，第二次才执行；确认期间同一行的升级 / 修复暂时让位，避免误点。批量卸载仍是顶部单独的模式
+- **宽屏排版收紧**：≥1312px 时名称、扩展健康、版本、状态、升级 / 修复、卸载收在同一行；长包名完整显示，常见预发布版本（如 `5.44.0-rc.1`）也放得下，只有异常长的版本号才用省略号兜底。761–1311px 自动改为两行条目，更窄时再分行
+- **刷新更可靠**：卸载与回滚也会推进安装序号；落盘的更新、安装、回滚或卸载结束后，页面只自动重载一次，修复扩展仍然只局部刷新
+- 保留 1.1.2 的界面与功能：可点击状态筛选、按语义着色的按钮、「同步与自检」浮层、同步码自动复制并掩码显示、多地址与七个社区预设的插件源管理、云端 / 本地安装位置入口，以及透明底循环箭头图标
 
 ---
 
@@ -43,7 +42,7 @@ dsh plugin add dsh-panel-updater
 
 - **按来源分组**：云端安装 / 本地链接。更新器自己也在本地列表里，但明确标注「不自动更新自身」
 - **组内按"需要你处理"排序**：扩展加载失败 → 有可升级版本 → 缺依赖（必需或可选）→ npm 别名查不到版本（需手动升级）→ 其余安静的排后面
-- 每行一屏读完：名称与来源标签、扩展健康、版本（可升级时显示 `旧 → 新`）、状态、主操作。宽屏各列对齐，中等宽度的窗口让尾部信息按内容收紧并靠右聚拢，更窄时才分行；只有窗口窄到确实放不下时，长包名才以省略号收尾，不会挤坏相邻列
+- 每行一屏读完：名称与来源标签、扩展健康、版本（可升级时显示 `旧 → 新`）、状态、主操作。宽屏（≥1312px）保持六列对齐；中等宽度（761–1311px）每个插件排成两行，健康、版本和尾部说明收在第二行；≤760px 才改为更紧凑的窄屏排版。只有确实放不下的超长名称或版本才以省略号收尾，相邻列不会重叠
 - 顶部状态标签可以直接点：**全部 / 可更新 / 有问题 / 未核对 / 已是最新**，点哪个就只列哪一类，其他分组自动收起
 - **点插件行或行尾的箭头**展开详情：简介、依赖完整性、DSH 要求、可用的仓库 / 源 / 本地目录入口、修复步骤与诊断都在这里，不再把每行塞满一排按钮。无论插件来自 npm、Git 还是本地目录，详情里的「本地」都会打开它实际的本机安装位置；本地 `.tgz` 则在资源管理器中定位到该文件
 
@@ -52,6 +51,8 @@ dsh plugin add dsh-panel-updater
 - **打开面板不会触发一轮完整检查**——先读上一次的结果，秒开不卡；只有报告超过 5 分钟才会静默重查一次
 - 开启「按间隔自动检查」后，后台按你设定的间隔静默进行；再开启「发现新版本自动安装」时，发现可升级版本会直接装
 - 想手动时：单条「升级」，或标题栏「一键升级（N）」，逐条执行并给出结果；升级成功的行会立刻显示新版本，不用等下一次检查
+- **这个版本先不升，以后的新版本照常提示**：展开待升级的插件，点「忽略此版本」即可暂缓这一个版本。它会以「已忽略」状态留在列表和「已忽略」分类里，不自动安装，也不影响同一插件的后续版本；点「恢复此版本」立即解除暂缓
+- **升级不满意可以回滚**：由本面板成功更新的普通 registry 安装或 npm 别名安装，在详情中显示「回滚到旧版本」，再点一次确认才执行。回滚后会把刚退掉的新版本记入暂缓列表，自动更新不会立刻把它装回来；以后想再升，点「恢复此版本」即可
 - **更新完成后自动刷新页面**：面板等到升级落盘、批量任务结束且没有别的操作在跑，再用一次受保护的页面重载加载新前端；不会在升级请求还没返回时抢跑，也不会因为刷新而重复提交升级。安装或卸载改变了包列表时同样刷新一次；仅修复扩展不刷新
 - **已经是最新时按钮是灰的**，不给你点没用的按钮
 - **本地安装也能追踪**：`file:` / `link:` 安装的插件，只要它的 `package.json` 指向 GitHub 仓库且该仓库发布了 Release，更新器就会查询最新的 release tag 并下载发布的 `.tgz` 来升级
@@ -85,7 +86,7 @@ dsh plugin add dsh-panel-updater
 
 - 排序：**默认（需要处理的优先）/ 名称 / 安装时间 新→旧 / 旧→新**
 - 每页 **10 / 20 / 30 条**，超过一页时底部出现「上一页 / 第 i / n 页 / 下一页」
-- 所有行共用同一套排版规则：宽屏下名称、扩展健康、版本、状态、操作始终在同一条竖线上；窗口变窄时尾部信息先收拢，再窄才分行，长包名只在实在放不下时省略
+- 所有行共用同一套排版规则：宽屏下名称、扩展健康、版本、状态、操作始终在同一条竖线上；中等宽度改为规则的两行条目，窄屏再多分一行。各列带宽高余量，常见的 scoped 长包名与预发布版本不会截断或压到相邻列
 
 ### 后台自检与同步：收进一个按钮
 
@@ -96,7 +97,7 @@ dsh plugin add dsh-panel-updater
 
 ### 卸载
 
-- **独立卸载**：每行操作位都有红色描边的「卸载」，和该行的「升级」「修复」并排但互不混用。第一次点只会把按钮变成红底白字的「确认」，再点一次才真正执行；几秒不操作自动恢复，不会误触
+- **独立卸载**：每行操作位都有红色描边的「卸载」，和该行的「升级」「修复」并排但互不混用。第一次点只会把按钮变成红底白字的「确认」，同一行的升级 / 修复先暂时隐藏，再点一次才真正执行；约 5 秒不操作自动恢复，不会误触
 - **批量卸载另有一个入口**：顶部与「一键升级」同高的红底白字「卸载」按钮，点一下进入多选模式，按钮显示「退出」，行内卸载/升级暂时收起，一键升级也会禁用，避免一边选卸载一边误点升级
 - 多选模式的浮出操作条显示已选数量，支持全选 / 取消全选；红色 **「卸载所选 (N)」同样需要二次确认**，避免手滑
 - 卸载是串行执行的（宿主对安装类操作加锁）。单个卸载成功后只收起那一行；批量卸载会清空选择、退出模式。因为包列表变了，面板会等落盘后自动刷新一次加载最新状态
@@ -169,8 +170,9 @@ dsh plugin add dsh-panel-updater
 | 启动时检查一次 | 启用间隔自检时，DSH 启动约 8 秒后先核对一轮 | 开 |
 | 发现新版本自动安装 | 关掉则只查询、不安装 | 开 |
 | 已忽略的问题 | 面板底部可一键恢复；存在 `settings.ignored` 里 | 空 |
+| 暂缓的插件版本 | 只拦住指定的 `插件名@版本`；可在该插件详情里随时恢复；存在 `settings.ignoredVersions` 里 | 空 |
 
-配置文件：`<profile>/dsh-updater.settings.json`（`autoCheck` / `autoUpdate` / `checkOnStartup` / `intervalMinutes` / `ignored`）。
+配置文件：`<profile>/dsh-updater.settings.json`（`autoCheck` / `autoUpdate` / `checkOnStartup` / `intervalMinutes` / `ignored` / `ignoredVersions`）。
 
 ---
 
@@ -182,6 +184,7 @@ dsh plugin add dsh-panel-updater
 - **打开目录只允许三处**：当前 profile（含云端安装的 `node_modules` 目录）、DSH home、以及本机 `file:` / `link:` 安装的位置；所有路径都要先通过目录白名单校验，网络共享路径（`\\host\share`）一律拒绝，避免把本机凭据交给远程主机
 - 同步码只在你自己的设备之间传递，**不经过任何服务器**
 - 账号快照写在本机 DSH home 的更新器同步目录，不上传
+- 更新与回滚记录写在本机 `<profile>/dsh-updater-history.json`，只含插件名、版本、时间、更新类型与落盘结果，不含下载地址、凭据或账号信息
 
 ---
 
@@ -202,13 +205,14 @@ dsh plugin add dsh-panel-updater
 - **官方自带的 bundle**（`@deepseek-ai/*` 等）不出现在列表里——它们随 DSH 安装发布，不归更新器管
 - **普通库依赖**不能作为插件安装，只给可复制的命令
 - **账号快照不是云同步**：DSH 不提供云端配置存储，快照只在本机；跨设备要么用同步码，要么把它放进同步盘
+- **回滚有边界**：只支持由本面板更新且当前仍停在新版本的普通 registry 与 npm 别名安装；来源已经变化时不提供回滚。GitHub Release 资产升级只记审计记录，不保留旧 tarball，所以不能自动回退；安装 / 卸载本身也不是版本回滚
 - 更新器**不会操作自身**（不自动替换），但会检查自己的新版并提示；要更新它：npm 安装用 `dsh plugin add dsh-panel-updater@latest`，开发模式在仓库里 `git pull` 后重启
 
 ---
 
 ## English
 
-A sidebar updater for DeepSeek Harness. It reads every plugin in your profile, compares versions against npm and your configured plugin indexes, installs newer versions silently, and checks two things most tools ignore: **peer dependencies** (required vs optional) and **extension load state**. Problems you care about name the stage, the target and the raw diagnostic, with a one-click repair next to each; problems you do not care about can be dismissed and restored at will. Version 1.1.2 rebuilds the panel around readable rows with clickable status filters and colour-coded actions, folds background checks and sync into one sheet, adds multi-address and preset source management, refreshes the page after changes, and keeps full sync codes off screen after copying them to the clipboard. The list sorts by name or install time, pages 10/20/30 rows, uninstalls one plugin alone or several at once behind a two-step confirmation, and an unreachable plugin source offers a ready-made diagnosis prompt.
+A sidebar updater for DeepSeek Harness. It reads every plugin in your profile, compares versions against npm and your configured plugin indexes, installs newer versions silently, and checks two things most tools ignore: **peer dependencies** (required vs optional) and **extension load state**. Problems you care about name the stage, the target and the raw diagnostic, with a one-click repair next to each; problems you do not care about can be dismissed and restored at will. Version 1.1.3 adds per-version holds with an Ignored filter, two-step rollback for registry and npm-alias updates made by the panel (with the rejected version held so automatic updates do not immediately reinstall it), an always-visible two-step uninstall button that yields the action slot while armed, and a wider single-line table plus a two-line medium-width layout. Version 1.1.2 rebuilt the panel around readable rows with clickable status filters and colour-coded actions, folded background checks and sync into one sheet, added multi-address and preset source management, refreshes the page after changes, and keeps full sync codes off screen after copying them to the clipboard. The list sorts by name or install time, pages 10/20/30 rows, uninstalls one plugin alone or several at once behind a two-step confirmation, and an unreachable plugin source offers a ready-made diagnosis prompt.
 
 Colours follow the theme rather than fighting it: surfaces, text, borders and the accent all come from the theme's own tokens, with a fallback for each, and the light/dark fallback is picked at runtime from the theme's body-text luminance. Status colours are deliberately **not** themeable — an error is red and a warning is orange in every theme.
 
