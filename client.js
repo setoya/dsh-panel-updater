@@ -126,6 +126,7 @@ window.__ModuleLoader__.load({
         'panel.nextPage': '下一页',
         'panel.pageOf': '第 {i} / {n} 页',
         'panel.sort': '排序',
+        'panel.upgradeAll': '一键升级',
         'panel.sort.default': '默认（需要处理的优先）',
         'panel.sort.name': '名称',
         'panel.sort.install-new': '安装时间：新→旧',
@@ -304,6 +305,7 @@ window.__ModuleLoader__.load({
         'action.failed': '{name} 的操作失败',
         'status.current': '最新',
         'status.updated': '已更新',
+        'status.available': '可更新',
         'status.skipped': '跳过',
         'status.unknown': '未核对',
         'status.failed': '失败',
@@ -380,6 +382,7 @@ window.__ModuleLoader__.load({
         'panel.nextPage': 'Next',
         'panel.pageOf': 'Page {i} of {n}',
         'panel.sort': 'Sort',
+        'panel.upgradeAll': 'Upgrade all',
         'panel.sort.default': 'Default (actionable first)',
         'panel.sort.name': 'Name',
         'panel.sort.install-new': 'Installed: newest first',
@@ -558,6 +561,7 @@ window.__ModuleLoader__.load({
         'action.failed': 'The action on {name} failed',
         'status.current': 'Up to date',
         'status.updated': 'Updated',
+        'status.available': 'Update available',
         'status.skipped': 'Skipped',
         'status.unknown': 'Not checked',
         'status.failed': 'Failed',
@@ -751,13 +755,17 @@ window.__ModuleLoader__.load({
       sourceBusy: false,
       sourceError: null,
       openError: null,
+      openErrorPath: null,
       upgradeBusy: false,
+      /** Last Host install sequence observed by this page. */
+      installSeqSeen: null,
+      /** A package was really installed; reload once no transaction is running. */
+      refreshPending: false,
       account: null,
       accountError: null,
       accountBusy: false,
       preview: null,
       previewDismissed: false,
-      selected: [],
       savedInfo: null,
       syncTab: 'code',
       syncCode: null,
@@ -791,6 +799,14 @@ window.__ModuleLoader__.load({
     const commit = (patch) => {
       Object.assign(store, patch);
       const report = store.report;
+      if (report && typeof report.installSeq === 'number' && Number.isFinite(report.installSeq)) {
+        const seq = report.installSeq;
+        if (store.installSeqSeen === null || seq < store.installSeqSeen) store.installSeqSeen = seq;
+        else if (seq > store.installSeqSeen) {
+          store.installSeqSeen = seq;
+          store.refreshPending = true;
+        }
+      }
       if (report && !report.running && ((report.plugins ?? []).length || (report.errors ?? []).length)) {
         store.settled = report;
       }
@@ -810,6 +826,16 @@ window.__ModuleLoader__.load({
       return error instanceof Error ? error.message : text(error);
     };
 
+    /** Read JSON without letting a proxy HTML page masquerade as an empty report. */
+    const readJson = async (response) => {
+      try {
+        const raw = await response.text();
+        return raw ? JSON.parse(raw) : null;
+      } catch {
+        return null;
+      }
+    };
+
     /** POST one JSON document and return the parsed answer. */
     const postJson = async (url, payload) => {
       const init = payload === undefined
@@ -820,9 +846,11 @@ window.__ModuleLoader__.load({
             body: JSON.stringify(payload),
           };
       const response = await fetch(url, init);
-      const body = await response.json();
+      const body = await readJson(response);
       if (!response.ok || !body?.ok) {
-        const failure = new Error(text(body?.error) || `HTTP ${response.status}`);
+        const failure = new Error(
+          text(body?.error) || (body ? `HTTP ${response.status}` : `服务器返回了无法解析的响应（HTTP ${response.status}）`),
+        );
         failure.status = response.status;
         throw failure;
       }
@@ -853,9 +881,11 @@ window.__ModuleLoader__.load({
     const readStatus = async () => {
       try {
         const response = await fetchRead(STATUS_URL, { headers: { accept: 'application/json' } });
-        const body = await response.json();
+        const body = await readJson(response);
         if (!response.ok || !body?.ok) {
-          const failure = new Error(text(body?.error) || `HTTP ${response.status}`);
+          const failure = new Error(
+            text(body?.error) || (body ? `HTTP ${response.status}` : `服务器返回了无法解析的响应（HTTP ${response.status}）`),
+          );
           failure.status = response.status;
           throw failure;
         }
@@ -894,7 +924,8 @@ window.__ModuleLoader__.load({
     };
 
     /** Dismiss or restore one reported problem; the Host persists the choice. */
-    const runAck = async (action, key) => {      try {
+    const runAck = async (action, key) => {
+      try {
         const body = await postJson(ACK_URL, { action, key });
         commit({ report: body.report, error: null, errorSource: null });
       } catch (error) {
@@ -922,29 +953,65 @@ window.__ModuleLoader__.load({
     /** Upgrade, repair, or install the dependencies of one plugin. */
     const runAction = async (name, action) => {
       const key = `${name}:${action}`;
-      if (store.actionBusy) return;
+      if (store.actionBusy) return null;
       commit({ actionBusy: key, lastAction: null });
       try {
         const body = await postJson(ACTION_URL, { name, action });
         const clear = store.errorSource === 'action' ? { error: null, errorSource: null } : {};
-        commit({ report: body.report, lastAction: body.action, ...clear });
+        const outcome = body.action ?? { ok: true, name, action };
+        commit({ report: body.report, lastAction: { ...outcome, name: outcome.name ?? name, action, at: Date.now() }, ...clear });
+        return outcome;
       } catch (error) {
         commit({ error: describe(error), errorSource: 'action' });
+        return null;
       } finally {
         commit({ actionBusy: null });
       }
     };
 
     /** Save one settings patch; the Host re-arms its timer from it. */
+    let settingsQueue = Promise.resolve();
+    let settingsPending = 0;
     const updateSettings = async (patch) => {
+      const previous = store.settings;
       const draft = { ...(store.settings ?? {}), ...patch };
+      settingsPending += 1;
       commit({ settings: draft, settingsSaving: true });
-      try {
-        const body = await postJson(SETTINGS_URL, patch);
-        commit({ report: body.report, settings: body.settings, settingsSaving: false });
-      } catch (error) {
-        commit({ error: describe(error), errorSource: 'action', settingsSaving: false });
-      }
+      // Serialize writes so two quick toggles cannot land out of order and an
+      // older response cannot visually undo the newer optimistic value.
+      const task = settingsQueue.then(async () => {
+        try {
+          const body = await postJson(SETTINGS_URL, patch);
+          settingsPending -= 1;
+          const latest = settingsPending === 0;
+          commit({
+            report: body.report,
+            settings: latest ? body.settings ?? body.report?.settings ?? store.settings : store.settings,
+            settingsSaving: !latest,
+          });
+        } catch (error) {
+          settingsPending -= 1;
+          const latest = settingsPending === 0;
+          let restored = previous ?? null;
+          if (latest) {
+            try {
+              const response = await fetchRead(STATUS_URL, { headers: { accept: 'application/json' } });
+              const status = await readJson(response);
+              if (response.ok && status?.ok && status.report?.settings) restored = status.report.settings;
+            } catch {
+              /* fall back to the last settings this page saw */
+            }
+          }
+          commit({
+            settings: latest ? restored ?? store.settings : store.settings,
+            error: describe(error),
+            errorSource: 'action',
+            settingsSaving: !latest,
+          });
+        }
+      });
+      settingsQueue = task.catch(() => {});
+      return task;
     };
 
     /**
@@ -1089,10 +1156,33 @@ window.__ModuleLoader__.load({
     /** Upgrade every row that has a known newer version, one after another. */
     const runUpgradeAll = async () => {
       if (store.upgradeBusy) return;
+      const first = store.report;
+      const before = Number(first && first.counts && first.counts.updated) || 0;
+      const beforeSeq = Number(first && first.installSeq) || 0;
       commit({ upgradeBusy: true });
       try {
         const body = await postJson(UPGRADE_ALL_URL);
-        commit({ report: body.report });
+        if (body.report) commit({ report: body.report });
+        // The Host answers 202 as soon as the batch has started. Keep the action
+        // busy until every package operation is over: the reload effect waits on
+        // this flag, so it can never refresh the page in the middle of a batch.
+        const deadline = Date.now() + 20 * 60 * 1000;
+        let latest = store.report;
+        while (latest && latest.upgradeAll && latest.upgradeAll.running && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 700));
+          const read = await readStatus();
+          latest = read || store.report;
+        }
+        latest = store.report || latest;
+        if (latest && latest.upgradeAll && latest.upgradeAll.running) {
+          throw new Error('批量升级仍在后台进行，完成后会自动刷新页面。');
+        }
+        const afterSeq = Number(latest && latest.installSeq) || 0;
+        const after = Number(latest && latest.counts && latest.counts.updated) || 0;
+        const count = afterSeq >= beforeSeq ? Math.max(0, afterSeq - beforeSeq) : Math.max(0, after - before);
+        commit({
+          lastAction: count > 0 ? { ok: true, action: 'upgrade-all', name: '', status: 'updated', count, at: Date.now() } : null,
+        });
       } catch (error) {
         commit({ error: describe(error), errorSource: 'action' });
       } finally {
@@ -1102,12 +1192,14 @@ window.__ModuleLoader__.load({
 
     /** Copy the generated code to the clipboard. */
     const copySyncCode = async () => {
-      if (!store.syncCode) return;
+      if (!store.syncCode) return false;
       try {
         await navigator.clipboard.writeText(store.syncCode);
         commit({ codeCopied: true, accountError: null });
+        return true;
       } catch (error) {
         commit({ codeCopied: false, accountError: describe(error) });
+        return false;
       }
     };
 
@@ -1244,14 +1336,14 @@ window.__ModuleLoader__.load({
       const items = (store.preview && store.preview.items) || [];
       commit({
         selected: on
-          ? items.filter((item) => item.compatible && !item.local).map((item) => item.name)
+          ? items.filter((item) => item.compatible && !item.local && item.portable !== false).map((item) => item.name)
           : [],
       });
     };
 
     /** Install the selected plugins, from the account snapshot or from a code. */
     const applySelected = async () => {
-      if (store.selected.length === 0) return;
+      if (store.selected.length === 0) return false;
       const fromCode = Boolean(store.preview && store.preview.source === 'code');
       commit({ accountBusy: true, accountError: null });
       try {
@@ -1281,12 +1373,15 @@ window.__ModuleLoader__.load({
             codeDoc: null,
             codeInput: '',
           });
+          return true;
         } else {
           const body = await postJson(ACCOUNT_APPLY_URL, { names: store.selected, device: DEVICE });
-          commit({ report: body.report });
+          commit({ report: body.report, preview: null, previewDismissed: false, selected: [] });
+          return true;
         }
       } catch (error) {
         commit({ accountError: describe(error) });
+        return false;
       } finally {
         commit({ accountBusy: false });
       }
@@ -1296,22 +1391,23 @@ window.__ModuleLoader__.load({
     const runOpenPath = async (path) => {
       try {
         await postJson(OPEN_URL, { path });
-        commit({ openError: null });
+        commit({ openError: null, openErrorPath: null });
       } catch (error) {
-        commit({ openError: describe(error) });
+        commit({ openError: describe(error), openErrorPath: path });
       }
     };
 
     /** Add or remove one plugin source; the Host re-reads the list. */
-    const runSourceManage = async (action, url) => {
+    const runSourceManage = async (action, payload = {}) => {
       commit({ sourceBusy: true, sourceError: null });
       try {
-        const body = await postJson(SOURCES_URL, { action, url });
+        const request = typeof payload === 'string' ? { action, url: payload } : { action, ...payload };
+        const body = await postJson(SOURCES_URL, request);
         commit({ report: body.report });
-        return true;
+        return body;
       } catch (error) {
         commit({ sourceError: describe(error) });
-        return false;
+        return null;
       } finally {
         commit({ sourceBusy: false });
       }
@@ -1446,6 +1542,11 @@ window.__ModuleLoader__.load({
       const status = text(row?.status) || 'current';
       if ((row?.runtime?.failed ?? 0) > 0) return 'failed';
       if (UNVERIFIED_NOTES.has(row?.note)) return 'unknown';
+      // Background updates can be off temporarily (auto-update-off) or for
+      // one cycle (deferred). A known newer version is still actionable by
+      // hand, so it must not inherit the dim "skipped" state.
+      const newer = text(row?.to) && text(row?.to) !== text(row?.from);
+      if (status === 'skipped' && newer && ['auto-update-off', 'deferred'].includes(text(row?.note))) return 'available';
       return status;
     };
 
@@ -1488,364 +1589,696 @@ window.__ModuleLoader__.load({
 
     // --------------------------------------------------------------- visuals --
     const CSS = `
-.dshu-page { height: 100%; overflow: auto; box-sizing: border-box;
-  /* ---- theme-adaptive palette ----------------------------------------------
-     Every colour asks the theme first and falls back to a literal of its own. A
-     theme's semantic tokens are guaranteed to be readable on that theme's surfaces,
-     which is what lets the panel survive the many community themes; the literals
-     only apply when a token is absent or unusable. --dshu-accent-fg mirrors the
-     theme's "text on brand" colour so a filled button can never become invisible. */
-  --dshu-fg: var(--dsw-alias-label-primary, #f2f2f4);
-  --dshu-fg-dim: var(--dsw-alias-label-secondary, #a9aeb6);
-  --dshu-surface: var(--dsw-alias-bg-layer-1, rgba(24, 24, 26, 0.72));
-  --dshu-surface-2: var(--dsw-alias-bg-layer-2, rgba(38, 38, 42, 0.72));
-  --dshu-line: var(--dsw-alias-border-l1, rgba(255, 255, 255, 0.14));
-  --dshu-line-2: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.24));
-  --dshu-accent: var(--dsw-alias-brand-primary, #4a63c8);
-  --dshu-accent-fg: var(--dsw-alias-label-primary-inverted, #ffffff);
-  /* Status colours are fixed on purpose. "Error is red, warning is orange" is a
-     universal meaning: a theme is free to restyle surfaces, but a theme that turns
-     state-error purple would make a real failure read as decoration. */
-  --dshu-warn: #c2760c;
-  --dshu-warn-fg: #1a1205;
-  --dshu-danger: #dc2626;
-  --dshu-danger-fg: #ffffff;
-  --dshu-good: #15803d;
-  --dshu-good-fg: #ffffff;
-  --dshu-idle: #9ca3af;
-  --dshu-on-brand: var(--dshu-accent-fg, #ffffff);
-  padding: 26px clamp(20px, 4vw, 44px) 52px; max-width: 1000px; margin: 0 auto;
-  color: var(--dshu-fg); background: var(--dshu-surface);
-  font-size: 13.5px; line-height: 1.55; scrollbar-gutter: stable; }
-/* The scheme only swaps the *fallback* literals: a theme that defines the tokens is
-   always obeyed, and a theme that defines none still gets a palette that suits it. */
-.dshu-page[data-scheme="light"] {
-  --dshu-accent: var(--dsw-alias-brand-primary, #2563eb);
-  --dshu-line-2: var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.24));
-  --dshu-surface: var(--dsw-alias-bg-layer-1, #ffffff);
-}
-.dshu-page[data-scheme="dark"] {
-  --dshu-line-2: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.26));
-}
-.dshu-head { display: flex; align-items: flex-start; gap: 18px; justify-content: space-between; }
-.dshu-title { font-size: 21px; font-weight: 600; letter-spacing: .01em; line-height: 1.3; }
-.dshu-sub { margin-top: 5px; font-size: 13px; color: var(--dshu-fg-dim); max-width: 580px; }
-.dshu-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
-.dshu-time { font-size: 12.5px; color: var(--dshu-fg-dim); white-space: nowrap; }
-.dshu-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  text-decoration: none;
-  height: 34px; padding: 0 16px; border-radius: 9px; font-size: 13.5px; font-weight: 500;
-  border: 1px solid var(--dshu-line-2); background: var(--dshu-surface-2);
-  color: var(--dshu-fg); cursor: pointer; white-space: nowrap;
-  transition: background .15s ease, border-color .15s ease, color .15s ease; }
-.dshu-btn:disabled { opacity: .45; cursor: default; }
-.dshu-btn:hover, a.dshu-btn:hover { text-decoration: none; }
-.dshu-btn:focus-visible { outline: 2px solid var(--dshu-accent); outline-offset: 2px; }
-@media (hover: hover) {
-  .dshu-btn:hover:not(:disabled) { background: var(--dshu-surface); border-color: var(--dshu-line-2); }
-}
-.dshu-btn-sm { height: 28px; padding: 0 11px; font-size: 12px; border-radius: 7px; font-weight: 500; }
-.dshu-btn-primary { background: var(--dshu-accent); border-color: var(--dshu-accent);
-  color: var(--dshu-on-brand); font-weight: 600; }
-@media (hover: hover) {
-  .dshu-btn-primary:hover:not(:disabled) { background: var(--dshu-accent);
-    border-color: var(--dshu-accent); filter: brightness(1.08); }
-}
-.dshu-btn-upgrade { background: var(--dshu-accent);
-  border-color: var(--dshu-accent); color: var(--dshu-on-brand); font-weight: 600; }
-@media (hover: hover) {
-  .dshu-btn-upgrade:hover:not(:disabled) { background: var(--dshu-accent);
-    border-color: var(--dshu-accent); filter: brightness(1.08); }
-}
-.dshu-btn-warn { background: var(--dshu-warn);
-  border-color: var(--dshu-warn); color: var(--dshu-warn-fg); font-weight: 600; }
-@media (hover: hover) {
-  .dshu-btn-warn:hover:not(:disabled) { background: var(--dshu-warn);
-    border-color: var(--dshu-warn); filter: brightness(1.06); }
-}
-.dshu-btn-success { background: var(--dshu-good);
-  border-color: var(--dshu-good); color: var(--dshu-good-fg); font-weight: 600; }
-@media (hover: hover) {
-  .dshu-btn-success:hover:not(:disabled) { background: var(--dshu-good);
-    border-color: var(--dshu-good); filter: brightness(1.06); }
-}
-/* "Let DeepSeek handle it": an outline button. Painting the label colour as the
-   background inverts the contrast, and a theme whose label colour is white turns
-   that into white on white — an outline can never do that. */
-.dshu-btn-agent { background: transparent; border-color: var(--dshu-line-2);
-  color: var(--dshu-fg); font-weight: 600; }
-@media (hover: hover) {
-  .dshu-btn-agent:hover:not(:disabled) { background: var(--dshu-surface-2);
-    border-color: var(--dshu-fg); }
-}
-.dshu-btn-repo { background: var(--dshu-good);
-  border-color: var(--dshu-good); color: var(--dshu-good-fg); font-weight: 600; }
-@media (hover: hover) {
-  .dshu-btn-repo:hover:not(:disabled) { background: var(--dshu-good);
-    border-color: var(--dshu-good); filter: brightness(1.06); }
-}
-.dshu-btn-source { background: var(--dshu-surface-2);
-  border-color: var(--dshu-accent); color: var(--dshu-accent); font-weight: 600; }
-@media (hover: hover) {
-  .dshu-btn-source:hover:not(:disabled) { background: var(--dshu-surface-2);
-    border-color: var(--dshu-accent); color: var(--dshu-accent); }
-}
-.dshu-footer { margin-top: 18px; font-size: 11.5px; color: var(--dshu-fg-dim);
-  display: flex; justify-content: flex-end; gap: 10px; }
-.dshu-account { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 8px; }
-.dshu-account-line { font-size: 12.5px; color: var(--dshu-fg-dim); }
-.dshu-account-line strong { color: var(--dshu-fg); font-weight: 600; }
-.dshu-picker-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  padding: 10px 16px; background: var(--dshu-surface-2);
-  border-top: 1px solid var(--dshu-line); font-size: 12.5px;
-  color: var(--dshu-fg-dim); }
-.dshu-picker { max-height: 330px; overflow: auto; }
-.dshu-pick { display: flex; align-items: center; gap: 10px; padding: 8px 16px; font-size: 12.5px;
-  border-bottom: 1px solid var(--dshu-line); }
-.dshu-pick:last-child { border-bottom: 0; }
-.dshu-pick input[type="checkbox"] { width: 15px; height: 15px; flex-shrink: 0;
-  accent-color: var(--dshu-accent); cursor: pointer; }
-.dshu-pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dshu-pick-version { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px; color: var(--dshu-fg-dim); }
-.dshu-pick-state { font-size: 11.5px; white-space: nowrap; color: var(--dshu-fg-dim); }
-.dshu-pick-bad { color: var(--dshu-warn); }
-.dshu-pick-warn { color: var(--dshu-warn); }
-.dshu-pick-main { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; }
-.dshu-pick-source { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px;
-  color: var(--dshu-fg-dim); }
-.dshu-pick-good { color: var(--dshu-good); }
-.dshu-picker-actions { display: flex; gap: 10px; padding: 12px 16px; justify-content: flex-end;
-  border-top: 1px solid var(--dshu-line); flex-wrap: wrap; }
-.dshu-note-warn { font-size: 12px; color: var(--dshu-warn); }
-.dshu-code { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
-.dshu-code-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.dshu-code-meta { font-size: 12px; color: var(--dshu-fg-dim); }
-.dshu-code-area { width: 100%; box-sizing: border-box; min-height: 76px; resize: vertical;
-  padding: 9px 11px; border-radius: 8px; border: 1px solid var(--dshu-line);
-  background: var(--dshu-surface-2); color: var(--dshu-fg);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px; line-height: 1.5; word-break: break-all; }
-.dshu-code-area:focus-visible { outline: 2px solid var(--dshu-accent); outline-offset: 1px; }
-.dshu-origin { display: inline-flex; align-items: center; height: 17px; padding: 0 6px;
-  border-radius: 5px; border: 1px solid var(--dshu-line); background: var(--dshu-surface-2);
-  font-size: 10.5px; letter-spacing: .02em; color: var(--dshu-fg-dim); text-transform: lowercase; }
-.dshu-guide { margin-top: 6px; padding: 9px 11px; border-radius: 8px;
-  background: var(--dshu-surface-2); border: 1px solid var(--dshu-line);
-  font-size: 12px; line-height: 1.6; color: var(--dshu-fg-dim); }
-.dshu-guide strong { color: var(--dshu-fg); font-weight: 600; }
-.dshu-guide code { display: block; margin-top: 5px; padding: 6px 8px; border-radius: 6px;
-  background: var(--dshu-surface-2); color: var(--dshu-fg);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px;
-  white-space: pre-wrap; word-break: break-all; }
-.dshu-guide-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
-.dshu-sync { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 11px; }
-.dshu-sync-note { font-size: 12.5px; line-height: 1.6; color: var(--dshu-fg-dim); }
-.dshu-sync-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.dshu-file { display: none; }
-.dshu-sync-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column;
-  gap: 5px; font-size: 12.5px; }
-.dshu-sync-list li { display: flex; gap: 8px; align-items: baseline; }
-.dshu-sync-ok { color: var(--dshu-good); }
-.dshu-sync-bad { color: var(--dshu-danger); }
-.dshu-sync-dim { color: var(--dshu-fg-dim); }
-.dshu-counts { margin-top: 16px; font-size: 12.5px; color: var(--dshu-fg-dim); }
-.dshu-card { margin-top: 16px; border: 1px solid var(--dshu-line); border-radius: 11px;
-  background: var(--dshu-surface); overflow: hidden; }
-.dshu-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 13px 16px; font-size: 16px; font-weight: 600; letter-spacing: .01em;
-  color: var(--dshu-fg); border-bottom: 1px solid var(--dshu-line); }
-.dshu-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px 16px; background: var(--dshu-surface-2); font-size: 14px; font-weight: 600;
-  color: var(--dshu-fg); border-top: 1px solid var(--dshu-line);
-  border-bottom: 1px solid var(--dshu-line); }
-.dshu-tabs { display: inline-flex; gap: 3px; padding: 3px; border-radius: 8px;
-  background: var(--dshu-surface-2); border: 1px solid var(--dshu-line); }
-.dshu-tab { border: 0; background: transparent; color: var(--dshu-fg-dim);
-  font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 6px; cursor: pointer;
-  white-space: nowrap; }
-.dshu-tab:focus-visible { outline: 2px solid var(--dshu-accent); outline-offset: 1px; }
-.dshu-tab-on { background: var(--dshu-accent); color: var(--dshu-on-brand); }
-.dshu-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 4px 20px; padding: 8px 16px 14px; }
-/* One row of switches: the interval moved up into the card head. */
-.dshu-settings-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 22px;
-  padding: 8px 16px 12px; }
-.dshu-settings-row .dshu-field-hint { flex: 1 0 100%; margin: 0; }
-.dshu-head-right { display: inline-flex; align-items: center; gap: 12px; font-weight: 400; }
-.dshu-headselect { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px;
-  color: var(--dshu-fg-dim); cursor: pointer; }
-.dshu-headselect select { height: 26px; border-radius: 7px; border: 1px solid var(--dshu-line);
-  background: var(--dshu-surface-2); color: var(--dshu-fg);
-  font-size: 12.5px; padding: 0 6px; cursor: pointer; }
-.dshu-field { display: flex; align-items: center; gap: 9px; padding: 7px 0; font-size: 13px; }
-.dshu-field label { cursor: pointer; }
-.dshu-field input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--dshu-accent); cursor: pointer; }
-.dshu-field select { height: 30px; border-radius: 8px; border: 1px solid var(--dshu-line);
-  background: var(--dshu-surface-2); color: var(--dshu-fg);
-  font-size: 13px; padding: 0 8px; cursor: pointer; }
-.dshu-field-hint { grid-column: 1 / -1; margin: 0 0 4px; font-size: 12px; color: var(--dshu-fg-dim); }
-/* Sliding switch: the checkbox stays in the DOM for keyboard and screen readers.
-   On: brand track darkened by a flat overlay (so it reads blue without glowing)
-   with the theme background as the knob, which stays legible in either theme. */
-.dshu-switch { position: relative; display: inline-flex; align-items: center; gap: 10px;
-  padding: 7px 0; cursor: pointer; user-select: none; }
-.dshu-switch input { position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; pointer-events: none; }
-.dshu-switch-track { position: relative; flex: none; width: 40px; height: 22px; border-radius: 11px;
-  background: var(--dshu-surface-2); border: 1px solid var(--dshu-line);
-  transition: background-color .16s ease, border-color .16s ease; }
-.dshu-switch-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
-  border-radius: 50%; background: var(--dshu-fg-dim);
-  transition: transform .16s ease, background .16s ease; }
-.dshu-switch input:checked + .dshu-switch-track {
-  background-color: var(--dshu-accent);
-  background-image: linear-gradient(rgba(0, 0, 0, .18), rgba(0, 0, 0, .18));
-  border-color: var(--dshu-accent); }
-.dshu-switch input:checked + .dshu-switch-track::after {
-  transform: translateX(18px); background: var(--dsw-alias-bg-layer-1, #232324);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
-.dshu-switch input:focus-visible + .dshu-switch-track { outline: 2px solid var(--dshu-accent); outline-offset: 2px; }
-.dshu-switch input:disabled + .dshu-switch-track { opacity: .45; }
-.dshu-switch-text { font-size: 13px; color: var(--dshu-fg); }
-.dshu-saved { font-size: 12px; color: var(--dshu-good); }
-.dshu-hostnote { font-size: 11.5px; color: var(--dshu-warn); max-width: 260px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dshu-grouphead { display: flex; align-items: center; gap: 8px; padding: 10px 16px;
-  font-size: 15px; font-weight: 600; color: var(--dshu-fg);
-  background: var(--dshu-surface-2); border-bottom: 1px solid var(--dshu-line); }
-.dshu-groupcount { font-weight: 400; opacity: .8; }
-/* Selection column, then the five data columns. The action column wraps instead of
-   overflowing: several buttons on a narrow panel used to slide under the status
-   text, which is what made the row look overlapped. */
-.dshu-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) 72px 72px 132px minmax(200px, 268px);
-  gap: 12px; align-items: start; padding: 11px 16px; font-size: 13px;
-  border-bottom: 1px solid var(--dshu-line); }
-.dshu-pick { display: flex; align-items: center; justify-content: center; padding-top: 2px; }
-.dshu-pick input { width: 14px; height: 14px; margin: 0; accent-color: var(--dshu-accent); cursor: pointer; }
-/* Top-aligned so a row with several meta lines keeps its version and status on the
-   same line as the name; only the button block centres in the taller row. */
-.dshu-row > .dshu-version, .dshu-row > .dshu-chip { padding-top: 1px; }
-.dshu-row > .dshu-rowactions { align-self: center; }
-.dshu-row:last-child { border-bottom: 0; }
-.dshu-row-head { font-size: 12px; color: var(--dshu-fg-dim); padding-top: 9px; padding-bottom: 9px; }
-.dshu-nameblock { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-/* Badge and name share the first line, so the version and status columns line up
-   with the name instead of the badge above it. */
-.dshu-name-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.dshu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.dshu-version { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
-  color: var(--dshu-fg-dim); }
-.dshu-link { color: var(--dshu-fg); text-decoration: none; }
-.dshu-link:hover { color: var(--dshu-accent); text-decoration: underline; }
-.dshu-link:focus-visible { outline: 2px solid var(--dshu-accent); outline-offset: 2px; border-radius: 3px; }
-.dshu-meta { min-width: 0; display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 11.5px;
-  color: var(--dshu-fg-dim); }
-.dshu-flag-bad { color: var(--dshu-danger); }
-.dshu-flag-warn { color: var(--dshu-warn); }
-.dshu-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px;
-  min-width: 0; max-width: 100%; overflow-wrap: anywhere; font-size: 12px; }
-.dshu-note { flex-basis: 100%; margin-left: 12px; font-size: 11.5px; color: var(--dshu-fg-dim); }
-.dshu-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dshu-idle); flex-shrink: 0; }
-.dshu-dot-current { background: var(--dshu-good); }
-.dshu-dot-updated { background: var(--dshu-accent); }
-.dshu-dot-skipped { background: var(--dshu-warn); }
-.dshu-dot-unknown { background: var(--dshu-idle); }
-.dshu-dot-failed { background: var(--dshu-danger); }
-.dshu-rowactions { display: flex; align-items: center; gap: 5px; justify-content: flex-end;
-  flex-wrap: wrap; row-gap: 5px; }
-.dshu-tier { height: 24px; border-radius: 7px; border: 1px solid var(--dshu-line);
-  background: var(--dshu-surface-2); color: var(--dshu-fg);
-  font-size: 12px; padding: 0 2px; cursor: pointer; flex: none; }
-.dshu-pager { display: flex; align-items: center; justify-content: flex-end; gap: 12px;
-  padding: 10px 16px 14px; font-size: 12.5px; color: var(--dshu-fg-dim);
-  border-top: 1px solid var(--dshu-line); }
-/* An open/selected toggle: a tinted outline instead of a filled brand block, which
-   reads as a bright slab in dark themes. */
-.dshu-btn-on { background: var(--dshu-surface-2); border: 1px solid var(--dshu-accent);
-  color: var(--dshu-accent); }
-/* Destructive action: outline until it is armed, filled while waiting for the
-   second click, so it never looks like an ordinary button. */
-.dshu-btn-danger-line { background: transparent; border: 1px solid var(--dshu-danger);
-  color: var(--dshu-danger); }
-.dshu-errors { border-color: var(--dshu-danger); }
-.dshu-errors .dshu-card-head { color: var(--dshu-danger); }
-.dshu-warn { border-color: var(--dshu-warn); }
-.dshu-warn .dshu-card-head { color: var(--dshu-warn); }
-.dshu-error { display: flex; gap: 11px; padding: 11px 16px; font-size: 13px;
-  border-bottom: 1px solid var(--dshu-line); }
-.dshu-error:last-child { border-bottom: 0; }
-.dshu-error-mark { margin-top: 6px; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
-  background: var(--dshu-danger); }
-.dshu-error-mark-warn { background: var(--dshu-warn); }
-.dshu-error-body { min-width: 0; flex: 1; }
-.dshu-error-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
-.dshu-error-stage { font-weight: 600; color: var(--dshu-danger); }
-.dshu-error-stage-warn { color: var(--dshu-warn); }
-.dshu-error-target { min-width: 0; overflow-wrap: anywhere;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
-.dshu-error-message { margin-top: 3px; color: var(--dshu-fg); word-break: break-word; }
-.dshu-error-hint { margin-top: 5px; font-size: 12px; color: var(--dshu-fg-dim); }
-.dshu-error-side { flex-shrink: 0; align-self: flex-start; }
-.dshu-detail { margin-top: 7px; }
-.dshu-detail summary { cursor: pointer; font-size: 12px; color: var(--dshu-fg-dim); }
-.dshu-error-detail { margin: 6px 0 0; padding: 9px 11px; max-height: 200px; overflow: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px;
-  white-space: pre-wrap; word-break: break-word; color: var(--dshu-fg-dim);
-  background: var(--dshu-surface-2); border-radius: 7px; }
-.dshu-detail-note { margin-top: 4px; font-size: 11.5px; color: var(--dshu-fg-dim); }
-.dshu-hint { margin-top: 14px; font-size: 13px; color: var(--dshu-fg-dim);
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.dshu-hint-strong { color: var(--dshu-accent); }
-.dshu-offline { border-color: var(--dshu-warn); }
-.dshu-offline .dshu-card-head { color: var(--dshu-warn); }
-.dshu-offline-body { padding: 11px 16px; display: flex; gap: 12px; align-items: center;
-  justify-content: space-between; flex-wrap: wrap; }
-.dshu-offline-reason { min-width: 0; overflow-wrap: anywhere;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
-  color: var(--dshu-fg-dim); }
-.dshu-source { display: flex; justify-content: space-between; gap: 14px; padding: 11px 16px;
-  font-size: 13px; border-bottom: 1px solid var(--dshu-line); }
-.dshu-source:last-child { border-bottom: 0; }
-.dshu-source-text { min-width: 0; }
-.dshu-source-url { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px; color: var(--dshu-fg-dim); word-break: break-all; }
-.dshu-empty { padding: 20px 16px; font-size: 13px; color: var(--dshu-fg-dim); }
-.dshu-input { height: 30px; padding: 0 10px; border-radius: 8px;
-  border: 1px solid var(--dshu-line); background: var(--dshu-surface-2);
-  color: var(--dshu-fg); font-size: 12.5px; min-width: 260px; }
-.dshu-input:focus-visible { outline: 2px solid var(--dshu-accent); outline-offset: 1px; }
-.dshu-source-manage { display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-  padding: 11px 16px; border-top: 1px solid var(--dshu-line); }
-.dshu-source-manage-title { font-size: 12.5px; color: var(--dshu-fg-dim);
-  margin-right: 4px; white-space: nowrap; }
-/* Narrower panels keep the five columns, just tighter: the columns must stay on one
-   line or the versions drift under the name and every row looks ragged. */
-@media (max-width: 900px) {
-  .dshu-row { grid-template-columns: 24px minmax(0, 1fr) 68px 68px 108px minmax(170px, 220px); gap: 8px; }
-  .dshu-rowactions { gap: 5px; }
-  .dshu-version { font-size: 11.5px; }
-}
-@media (max-width: 640px) {
-  .dshu-row { grid-template-columns: 24px minmax(0,1fr) auto; row-gap: 6px; }
-  .dshu-row-head { display: none; }
-  .dshu-row > :nth-child(3), .dshu-row > :nth-child(4) { grid-row: 2; }
-  .dshu-rowactions { grid-column: 1 / -1; justify-content: flex-start; }
-}
-@media (max-width: 640px) {
-  .dshu-page { padding: 18px 14px 32px; }
-  .dshu-head { flex-direction: column; align-items: stretch; gap: 12px; }
-  .dshu-actions { justify-content: space-between; }
-  .dshu-settings { grid-template-columns: minmax(0, 1fr); }
-}
-`;
+.dshu-page {
+      --dshu-fg: var(--dsw-alias-label-primary, #f1f2f4);
+      --dshu-fg-2: #c9ccd3;
+      --dshu-dim: #8b919e;
+      --dshu-faint: #666c79;
+      --dshu-accent: #6574ff;
+      --dshu-accent-hi: #8492ff;
+      --dshu-accent-text: #b8c3ff;
+      --dshu-good: #3ecf84;
+      --dshu-good-text: #6ee7a0;
+      --dshu-bad: #f87171;
+      --dshu-warn: #f5a524;
+      --dshu-warn-text: #fbbf5c;
+      --dshu-card: #1b1d22;
+      --dshu-card-2: #202329;
+      --dshu-detail: #22252c;
+      --dshu-sheet: #1c1f25;
+      --dshu-line: rgba(255, 255, 255, 0.075);
+      --dshu-line-2: rgba(255, 255, 255, 0.13);
+      --dshu-hover: rgba(255, 255, 255, 0.026);
+      --dshu-open: rgba(101, 116, 255, 0.07);
+      --dshu-bg: radial-gradient(ellipse 70% 330px at 16% 0%, rgba(85, 100, 255, 0.11), transparent 72%), #151619;
+      color: var(--dshu-fg);
+      color-scheme: dark;
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 1000px;
+      margin: 0 auto;
+      padding: 30px 44px 34px;
+      position: relative;
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .dshu-page[data-scheme='light'] {
+      --dshu-fg: #1b2029;
+      --dshu-fg-2: #3d4654;
+      --dshu-dim: #697386;
+      --dshu-faint: #8b94a5;
+      --dshu-accent: #5566f2;
+      --dshu-accent-hi: #4354e6;
+      --dshu-accent-text: #3447cc;
+      --dshu-good: #17a35a;
+      --dshu-good-text: #15803d;
+      --dshu-bad: #dc2626;
+      --dshu-warn: #d98513;
+      --dshu-warn-text: #b45309;
+      --dshu-card: #ffffff;
+      --dshu-card-2: #f5f7fb;
+      --dshu-detail: #f4f6fa;
+      --dshu-sheet: #ffffff;
+      --dshu-line: rgba(15, 23, 42, 0.085);
+      --dshu-line-2: rgba(15, 23, 42, 0.15);
+      --dshu-hover: rgba(15, 23, 42, 0.025);
+      --dshu-open: rgba(85, 102, 242, 0.06);
+      --dshu-bg: radial-gradient(ellipse 70% 330px at 16% 0%, rgba(85, 102, 242, 0.1), transparent 72%), #f2f4f8;
+      color-scheme: light;
+    }
+    .dshu-page *, .dshu-page *::before, .dshu-page *::after { box-sizing: border-box; }
+    .dshu-page button, .dshu-page select, .dshu-page textarea, .dshu-page input { font: inherit; }
+    .dshu-page button { cursor: pointer; }
+    .dshu-page button:disabled { cursor: default; opacity: 0.45; }
+    .dshu-page button:focus-visible, .dshu-page select:focus-visible, .dshu-page textarea:focus-visible {
+      outline: 2px solid var(--dshu-accent-hi);
+      outline-offset: 2px;
+    }
+    .dshu-page[hidden], .dshu-page [hidden] { display: none !important; }
+    .dsu-shell { background: var(--dshu-bg); border-radius: 18px; padding: 2px 0 4px; }
+
+    /* ------------------------------------------------------------- header */
+    .dsu-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+    .dsu-head-left { display: flex; align-items: flex-start; gap: 13px; min-width: 0; }
+    .dsu-mark { flex: none; width: 34px; height: 34px; display: grid; place-items: center; color: var(--dshu-fg); margin-top: 1px; }
+    .dsu-mark svg { width: 31px; height: 31px; display: block; }
+    .dsu-h1 { margin: 0; font-size: 31px; line-height: 1.2; font-weight: 760; letter-spacing: 0.01em; color: var(--dshu-fg); }
+    .dsu-sub { margin: 5px 0 0; font-size: 12.5px; color: var(--dshu-dim); line-height: 1.5; }
+    .dsu-head-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; min-height: 34px; }
+    .dsu-last { font-size: 11.5px; color: var(--dshu-dim); margin-right: 5px; white-space: nowrap; }
+    .dsu-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 32px; padding: 0 12px; border-radius: 10px; white-space: nowrap;
+      border: 1px solid var(--dshu-line-2); background: rgba(255, 255, 255, 0.045); color: var(--dshu-fg);
+      font-size: 12.5px; font-weight: 560; line-height: 1; transition: background 0.14s, border-color 0.14s, color 0.14s, transform 0.14s;
+    }
+    .dshu-page[data-scheme='light'] .dsu-btn { background: #ffffff; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
+    .dsu-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.085); border-color: rgba(255, 255, 255, 0.2); }
+    .dshu-page[data-scheme='light'] .dsu-btn:hover:not(:disabled) { background: #f6f8fc; border-color: rgba(15, 23, 42, 0.2); }
+    .dsu-btn:active:not(:disabled) { transform: translateY(1px); }
+    .dsu-btn svg { width: 14px; height: 14px; flex: none; }
+    .dsu-btn-accent { background: var(--dshu-accent); border-color: transparent; color: #ffffff; font-weight: 640; box-shadow: 0 5px 16px rgba(74, 91, 240, 0.26); }
+    .dsu-btn-accent:hover:not(:disabled) { background: var(--dshu-accent-hi); border-color: transparent; }
+    .dshu-page[data-scheme='light'] .dsu-btn-accent { background: var(--dshu-accent); color: #ffffff; }
+    .dshu-btn-soft { background: rgba(255, 255, 255, 0.05); }
+    .dsu-btn-danger { color: #ffb1b1; border-color: rgba(248, 113, 113, 0.36); background: rgba(248, 113, 113, 0.08); }
+    .dshu-page[data-scheme='light'] .dsu-btn-danger { color: #b91c1c; background: #fff5f5; box-shadow: none; }
+    .dsu-btn-danger[aria-pressed='true'] { background: rgba(248, 113, 113, 0.2); color: #ffd0d0; }
+    .dsu-btn-up { height: 28px; padding: 0 11px; color: var(--dshu-accent-text); border-color: rgba(101, 116, 255, 0.44); background: rgba(101, 116, 255, 0.15); border-radius: 8px; font-size: 12px; font-weight: 620; }
+    .dsu-btn-up:hover:not(:disabled) { background: rgba(101, 116, 255, 0.26); border-color: rgba(132, 146, 255, 0.7); }
+    .dshu-page[data-scheme='light'] .dsu-btn-up { background: #eef1ff; color: #3447cc; box-shadow: none; }
+    .dsu-btn-repair { height: 28px; padding: 0 11px; color: var(--dshu-warn-text); border-color: rgba(245, 165, 36, 0.44); background: rgba(245, 165, 36, 0.12); border-radius: 8px; font-size: 12px; font-weight: 620; }
+    .dsu-btn-repair:hover:not(:disabled) { background: rgba(245, 165, 36, 0.22); }
+    .dshu-page[data-scheme='light'] .dsu-btn-repair { background: #fff8e8; box-shadow: none; }
+    .dsu-ic { width: 14px; height: 14px; display: inline-block; vertical-align: middle; flex: none; }
+
+    /* --------------------------------------------------------- filter bar */
+    .dsu-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; margin: 19px 0 12px; }
+    .dsu-filters { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .dsu-chip {
+      display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px;
+      border: 1px solid var(--dshu-line); background: rgba(255, 255, 255, 0.03); color: var(--dshu-fg-2);
+      font-size: 12px; line-height: 1; white-space: nowrap; transition: all 0.14s;
+    }
+    .dshu-page[data-scheme='light'] .dsu-chip { background: #ffffff; }
+    .dsu-chip b { font-weight: 650; font-variant-numeric: tabular-nums; color: var(--dshu-fg); margin-left: 1px; }
+    .dsu-chip:hover { border-color: var(--dshu-line-2); background: rgba(255, 255, 255, 0.055); }
+    .dsu-page[data-scheme='light'] .dsu-chip:hover { background: #f7f8fc; }
+    .dsu-chip.on { background: rgba(101, 116, 255, 0.2); border-color: rgba(124, 138, 255, 0.62); color: #f0f2ff; box-shadow: inset 0 0 0 1px rgba(124, 138, 255, 0.08); }
+    .dshu-page[data-scheme='light'] .dsu-chip.on { background: #e9edff; color: #2738b8; border-color: rgba(67, 84, 230, 0.45); }
+    .dsu-chip.on b { color: inherit; }
+    .dsu-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex: none; background: var(--dshu-dim); }
+    .dsu-dot.accent { background: var(--dshu-accent-hi); }
+    .dsu-dot.bad { background: var(--dshu-bad); }
+    .dsu-dot.good { background: var(--dshu-good); }
+    .dsu-dot.warn { background: var(--dshu-warn); }
+    .dsu-bar-right { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+    .dsu-pick { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--dshu-dim); white-space: nowrap; }
+    .dsu-select {
+      height: 30px; padding: 0 26px 0 10px; border-radius: 8px; border: 1px solid var(--dshu-line-2);
+      background-color: var(--dshu-card-2); color: var(--dshu-fg); font-size: 12px; max-width: 190px;
+      background-image: linear-gradient(45deg, transparent 50%, var(--dshu-dim) 50%), linear-gradient(135deg, var(--dshu-dim) 50%, transparent 50%);
+      background-position: calc(100% - 13px) 13px, calc(100% - 9px) 13px; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat;
+      appearance: none; -webkit-appearance: none;
+    }
+    .dsu-bar .dsu-btn { height: 30px; }
+
+    /* ---------------------------------------------------------------- card */
+    .dsu-card { background: var(--dshu-card); border: 1px solid var(--dshu-line); border-radius: 14px; overflow: hidden; box-shadow: 0 18px 42px rgba(0, 0, 0, 0.17); }
+    .dshu-page[data-scheme='light'] .dsu-card { box-shadow: 0 14px 36px rgba(30, 41, 80, 0.07); }
+    .dsu-list-head, .dsu-row {
+      display: grid; grid-template-columns: 20px 74px 130px 150px 98px; column-gap: 14px; align-items: center;
+    }
+    .dsu-list-head { grid-template-columns: 20px minmax(0, 1fr) 86px 136px 154px 98px; padding: 11px 18px; border-bottom: 1px solid var(--dshu-line); background: rgba(255, 255, 255, 0.012); }
+    .dsu-th { font-size: 12.5px; font-weight: 680; color: #e8eaf0; letter-spacing: 0.04em; white-space: nowrap; }
+    .dshu-page[data-scheme='light'] .dsu-th { color: #283040; }
+    .dsu-th.right { text-align: right; }
+    .dsu-check { width: 14px; height: 14px; margin: 0; accent-color: var(--dshu-accent); cursor: pointer; border-radius: 4px; }
+    .dsu-check:disabled { cursor: default; opacity: 0.35; }
+    .dsu-group-head { display: flex; align-items: baseline; gap: 0; padding: 10px 18px 7px; font-size: 12.5px; font-weight: 670; color: #e9ebf1; border-top: 1px solid var(--dshu-line); }
+    .dsu-group:first-of-type .dsu-group-head { border-top: none; }
+    .dshu-page[data-scheme='light'] .dsu-group-head { color: #273040; }
+    .dsu-group-count { margin-left: 5px; font-weight: 560; color: var(--dshu-dim); font-variant-numeric: tabular-nums; }
+    .dsu-group-note { margin-left: 9px; font-size: 11.5px; font-weight: 450; color: var(--dshu-faint); }
+
+    .dsu-row { position: relative; padding: 9px 18px; min-height: 45px; border-top: 1px solid transparent; cursor: pointer; transition: background 0.12s; }
+    .dsu-row:hover { background: var(--dshu-hover); }
+    .dsu-row.open { background: var(--dshu-open); }
+    .dsu-row.busy { opacity: 0.72; }
+    .dsu-row.quiet .dsu-name { font-weight: 480; color: var(--dshu-fg-2); }
+    .dsu-cell-name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .dsu-chev { width: 20px; height: 22px; padding: 0; display: grid; place-items: center; border: none; background: transparent; color: var(--dshu-faint); flex: none; }
+    .dsu-chev svg { width: 12px; height: 12px; transition: transform 0.15s; }
+    .dsu-row.open .dsu-chev { color: var(--dshu-accent-text); }
+    .dsu-row.open .dsu-chev svg { transform: rotate(90deg); }
+    .dsu-origin { flex: none; font-size: 10px; line-height: 1.6; padding: 1px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.065); border: 1px solid rgba(255, 255, 255, 0.04); color: var(--dshu-dim); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.01em; }
+    .dshu-page[data-scheme='light'] .dsu-origin { background: #eef1f6; border-color: rgba(15, 23, 42, 0.05); color: #5e697b; }
+    .dsu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 610; color: var(--dshu-fg); letter-spacing: 0.005em; }
+    .dsu-health { font-size: 11.5px; color: var(--dshu-good-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+    .dsu-health.good { color: var(--dshu-good-text); opacity: 0.88; }
+    .dsu-health.bad { color: var(--dshu-bad); font-weight: 580; }
+    .dsu-vers { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; color: var(--dshu-fg-2); }
+    .dsu-vers .cur { color: var(--dshu-fg-2); }
+    .dsu-vers .arr { color: var(--dshu-faint); font-size: 11px; }
+    .dsu-vers .to { color: var(--dshu-accent-text); font-weight: 650; }
+    .dsu-status { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; }
+    .dsu-sline { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; line-height: 1.5; white-space: nowrap; max-width: 100%; color: var(--dshu-fg-2); }
+    .dsu-sline .txt { overflow: hidden; text-overflow: ellipsis; }
+    .dsu-status.tone-good .dsu-sline { color: #c8cede; }
+    .dshu-page[data-scheme='light'] .dsu-status.tone-good .dsu-sline { color: #3d4758; }
+    .dsu-status.tone-accent .dsu-sline { color: var(--dshu-accent-text); font-weight: 560; }
+    .dsu-status.tone-bad .dsu-sline { color: #ff9c9c; }
+    .dshu-page[data-scheme='light'] .dsu-status.tone-bad .dsu-sline { color: #c02626; }
+    .dsu-status.tone-warn .dsu-sline { color: var(--dshu-warn-text); }
+    .dsu-status.tone-dim .dsu-sline { color: var(--dshu-dim); }
+    .dsu-snote { padding-left: 13px; font-size: 11px; line-height: 1.42; color: var(--dshu-dim); overflow-wrap: anywhere; }
+    .dsu-ops { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
+    .dsu-more { width: 26px; height: 26px; display: grid; place-items: center; border: none; background: transparent; color: var(--dshu-dim); border-radius: 7px; padding: 0; }
+    .dsu-more:hover { background: rgba(255, 255, 255, 0.075); color: var(--dshu-fg); }
+    .dsu-more svg { width: 15px; height: 15px; }
+    .dsu-none { color: var(--dshu-faint); font-size: 13px; letter-spacing: 0.08em; padding-right: 3px; user-select: none; }
+
+    /* ------------------------------------------------------------ expanded */
+    .dsu-detail { margin: -1px 18px 11px 56px; padding: 12px 15px 13px; border-radius: 11px; border: 1px solid var(--dshu-line); background: var(--dshu-detail); cursor: default; }
+    .dsu-desc { margin: 0 0 9px; font-size: 12.5px; line-height: 1.6; color: var(--dshu-fg-2); }
+    .dsu-facts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .dsu-fact { display: inline-flex; align-items: center; gap: 5px; min-height: 22px; padding: 2px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.035); font-size: 10.8px; color: var(--dshu-dim); line-height: 1.4; }
+    .dshu-page[data-scheme='light'] .dsu-fact { background: #edf0f5; border-color: rgba(15, 23, 42, 0.04); color: #5f6b7d; }
+    .dsu-fact b { font-weight: 580; color: var(--dshu-fg-2); }
+    .dsu-fact.ok { color: var(--dshu-good-text); background: rgba(62, 207, 132, 0.085); border-color: rgba(62, 207, 132, 0.1); }
+    .dsu-fact.bad { color: #ff9c9c; background: rgba(248, 113, 113, 0.085); border-color: rgba(248, 113, 113, 0.14); }
+    .dshu-page[data-scheme='light'] .dsu-fact.ok { background: #eaf8ef; color: #15803d; }
+    .dshu-page[data-scheme='light'] .dsu-fact.bad { background: #fff0f0; color: #b91c1c; }
+    .dsu-fact svg { width: 11px; height: 11px; }
+    .dsu-actrow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .dsu-act { height: 26px; padding: 0 10px; display: inline-flex; align-items: center; gap: 4px; border-radius: 7px; border: 1px solid var(--dshu-line-2); background: rgba(255, 255, 255, 0.04); color: var(--dshu-fg-2); font-size: 11.5px; line-height: 1; }
+    .dshu-page[data-scheme='light'] .dsu-act { background: #ffffff; border-color: rgba(15, 23, 42, 0.14); }
+    .dsu-act:hover:not(:disabled) { color: var(--dshu-fg); border-color: var(--dshu-accent); }
+    .dsu-act svg { width: 11px; height: 11px; opacity: 0.8; }
+    .dsu-act.agent { color: var(--dshu-fg); font-weight: 560; }
+    .dsu-act.warn { color: var(--dshu-warn-text); border-color: rgba(245, 165, 36, 0.35); }
+    .dsu-diag { margin-top: 9px; padding: 8px 10px; border-radius: 8px; background: rgba(248, 113, 113, 0.07); border: 1px solid rgba(248, 113, 113, 0.15); color: #ffb0b0; font-size: 11.2px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 140px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .dsu-repair { margin-top: 10px; border-radius: 11px; border: 1px solid rgba(245, 165, 36, 0.3); background: rgba(245, 165, 36, 0.055); padding: 11px 13px 12px; }
+    .dsu-repair.done { border-color: rgba(62, 207, 132, 0.3); background: rgba(62, 207, 132, 0.06); }
+    .dsu-repair-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .dsu-repair-title { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 650; color: var(--dshu-warn-text); }
+    .dsu-repair.done .dsu-repair-title { color: var(--dshu-good-text); }
+    .dsu-repair-title svg { width: 13px; height: 13px; }
+    .dsu-repair-tag { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(245, 165, 36, 0.33); color: var(--dshu-warn-text); background: rgba(245, 165, 36, 0.08); white-space: nowrap; }
+    .dsu-repair.done .dsu-repair-tag { border-color: rgba(62, 207, 132, 0.35); color: var(--dshu-good-text); background: rgba(62, 207, 132, 0.08); }
+    .dsu-repair-diag { margin-top: 6px; font-size: 11.8px; color: var(--dshu-fg-2); line-height: 1.6; }
+    .dsu-repair-diag .rdot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--dshu-bad); margin-right: 6px; vertical-align: 2px; }
+    .dsu-repair.done .dsu-repair-diag .rdot { background: var(--dshu-good); width: 6px; height: 6px; }
+    .dsu-step { display: flex; align-items: flex-start; gap: 9px; margin-top: 9px; padding: 9px 11px; border-radius: 9px; background: rgba(0, 0, 0, 0.16); border: 1px solid var(--dshu-line); }
+    .dshu-page[data-scheme='light'] .dsu-step { background: #ffffff; }
+    .dsu-step-num { flex: none; width: 17px; height: 17px; border-radius: 50%; display: grid; place-items: center; background: rgba(245, 165, 36, 0.16); color: var(--dshu-warn-text); font-size: 10px; font-weight: 700; margin-top: 1px; }
+    .dsu-step-text { min-width: 0; flex: 1; }
+    .dsu-step-text b { display: block; font-size: 12px; font-weight: 620; color: var(--dshu-fg); line-height: 1.5; }
+    .dsu-step-text small { display: block; font-size: 11px; color: var(--dshu-dim); font-weight: 400; line-height: 1.55; margin-top: 1px; }
+    .dsu-repair-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 9px; }
+    .dsu-repair-actions .dsu-btn { height: 29px; font-size: 12px; }
+    .dsu-repair-actions .alt { font-size: 11px; color: var(--dshu-dim); margin-left: 2px; }
+    .dsu-spin { width: 12px; height: 12px; border: 2px solid rgba(255, 255, 255, 0.2); border-top-color: var(--dshu-accent-hi); border-radius: 50%; display: inline-block; animation: dshu-spin 0.8s linear infinite; flex: none; }
+    @keyframes dshu-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .dsu-spin, .dshu-page .dsu-chev svg, .dsu-btn { animation: none !important; transition: none !important; } }
+
+    /* ---------------------------------------------------------- pick + foot */
+    .dsu-pickbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; padding: 10px 18px; border-bottom: 1px solid var(--dshu-line); background: rgba(248, 113, 113, 0.055); font-size: 12px; color: var(--dshu-fg-2); }
+    .dsu-pickbar b { color: var(--dshu-fg); font-weight: 650; }
+    .dsu-pickbar-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .dsu-pickbar .dsu-btn { height: 28px; font-size: 11.5px; padding: 0 10px; }
+    .dsu-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding: 11px 18px; border-top: 1px solid var(--dshu-line); font-size: 11.5px; color: var(--dshu-dim); background: rgba(255, 255, 255, 0.012); }
+    .dsu-foot-info { font-variant-numeric: tabular-nums; }
+    .dsu-pager { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+    .dsu-pager .dsu-select { height: 27px; font-size: 11.5px; padding-left: 9px; }
+    .dsu-pager .sep { width: 1px; height: 16px; background: var(--dshu-line-2); }
+    .dsu-pager .num { color: var(--dshu-fg-2); font-variant-numeric: tabular-nums; }
+    .dsu-pgbtn { width: 24px; height: 24px; padding: 0; border-radius: 6px; border: 1px solid var(--dshu-line); background: transparent; color: var(--dshu-dim); display: grid; place-items: center; }
+    .dsu-pgbtn:hover:not(:disabled) { color: var(--dshu-fg); border-color: var(--dshu-line-2); }
+    .dsu-pgbtn svg { width: 11px; height: 11px; }
+    .dsu-empty { padding: 38px 20px; text-align: center; color: var(--dshu-dim); font-size: 12.5px; }
+    .dsu-empty svg { width: 26px; height: 26px; display: block; margin: 0 auto 8px; opacity: 0.5; }
+
+    /* ----------------------------------------------------- errors / flash */
+    .dsu-errors { margin-bottom: 12px; border: 1px solid rgba(248, 113, 113, 0.26); background: rgba(248, 113, 113, 0.045); border-radius: 12px; padding: 11px 14px; }
+    .dsu-errors.warn { border-color: rgba(245, 165, 36, 0.26); background: rgba(245, 165, 36, 0.045); }
+    .dsu-err-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; font-weight: 650; color: #ff9c9c; }
+    .dsu-errors.warn .dsu-err-head { color: var(--dshu-warn-text); }
+    .dsu-err { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0 0; margin-top: 8px; border-top: 1px solid var(--dshu-line); font-size: 11.5px; }
+    .dsu-err-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dshu-bad); margin-top: 6px; flex: none; }
+    .dsu-errors.warn .dsu-err-dot { background: var(--dshu-warn); }
+    .dsu-err-body { flex: 1; min-width: 0; }
+    .dsu-err-line { color: var(--dshu-fg-2); font-weight: 560; }
+    .dsu-err-msg { color: var(--dshu-fg-2); font-weight: 400; overflow-wrap: anywhere; line-height: 1.55; }
+    .dsu-err-detail { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; color: var(--dshu-dim); max-height: 110px; overflow: auto; }
+    .dsu-err-actions { display: flex; gap: 5px; flex: none; }
+    .dsu-err-actions .dsu-btn { height: 25px; font-size: 11px; padding: 0 9px; }
+    .dsu-toast { position: fixed; z-index: 1200; left: 50%; bottom: 26px; transform: translateX(-50%); max-width: min(760px, calc(100vw - 28px)); display: flex; align-items: center; gap: 9px; padding: 10px 15px; border-radius: 11px; background: #23332c; color: #d9ffe9; border: 1px solid rgba(110, 231, 160, 0.34); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.34); font-size: 12.5px; line-height: 1.5; }
+    .dshu-page[data-scheme='light'] .dsu-toast { background: #effdf4; color: #14532d; }
+    .dsu-toast svg { width: 15px; height: 15px; flex: none; color: var(--dshu-good); }
+    .dsu-toast.bad { background: #3a2224; color: #ffdada; border-color: rgba(248, 113, 113, 0.35); }
+    .dsu-toast button { border: none; background: transparent; color: inherit; opacity: 0.65; padding: 2px 4px; margin-left: 4px; }
+    .dsu-banner { display: flex; align-items: center; gap: 8px; margin-bottom: 11px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--dshu-line); background: var(--dshu-card-2); color: var(--dshu-fg-2); font-size: 12px; }
+    .dsu-banner .dsu-spin { border-color: rgba(132, 146, 255, 0.25); border-top-color: var(--dshu-accent-hi); }
+
+    /* -------------------------------------------------------------- sheets */
+    /* Leave the Electron title bar (and its window buttons) clear. */
+    .dsu-overlay { position: fixed; inset: 0; z-index: 1100; display: flex; justify-content: flex-end; align-items: flex-start; padding: 64px 34px 24px; }
+    .dsu-scrim { position: absolute; inset: 0; background: rgba(4, 6, 12, 0.64); backdrop-filter: blur(2.5px); -webkit-backdrop-filter: blur(2.5px); }
+    .dsu-sheet { position: relative; width: min(456px, calc(100vw - 24px)); max-height: calc(100vh - 88px); overflow-y: auto; overscroll-behavior: contain; background: var(--dshu-sheet); color: var(--dshu-fg); border: 1px solid var(--dshu-line-2); border-radius: 16px; padding: 20px 18px 18px; box-shadow: 0 26px 70px rgba(0, 0, 0, 0.48); scrollbar-width: thin; }
+    .dshu-page[data-scheme='light'] .dsu-sheet { box-shadow: 0 24px 64px rgba(15, 23, 42, 0.22); }
+    .dsu-sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .dsu-sheet-title { margin: 0; font-size: 17px; font-weight: 710; letter-spacing: 0.01em; color: var(--dshu-fg); line-height: 1.35; }
+    .dsu-sheet-sub { margin: 4px 0 0; font-size: 12px; color: var(--dshu-dim); line-height: 1.6; }
+    .dsu-x { flex: none; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; border: none; border-radius: 8px; background: transparent; color: var(--dshu-dim); margin: -2px -4px 0 0; }
+    .dsu-x:hover { background: rgba(255, 255, 255, 0.075); color: var(--dshu-fg); }
+    .dsu-x svg { width: 15px; height: 15px; }
+    .dsu-sec { margin-top: 17px; padding-top: 16px; border-top: 1px solid var(--dshu-line); }
+    .dsu-sec.first { margin-top: 14px; padding-top: 0; border-top: none; }
+    .dsu-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 9px; }
+    .dsu-sec-title { font-size: 13px; font-weight: 680; color: var(--dshu-fg); letter-spacing: 0.01em; }
+    .dsu-saved { font-size: 11px; color: var(--dshu-good-text); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+    .dsu-saved.saving { color: var(--dshu-dim); }
+    .dsu-saved svg { width: 11px; height: 11px; }
+    .dsu-panel { border: 1px solid var(--dshu-line); border-radius: 11px; background: rgba(255, 255, 255, 0.018); overflow: hidden; }
+    .dshu-page[data-scheme='light'] .dsu-panel { background: #f8f9fc; }
+    .dsu-set { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; }
+    .dsu-set + .dsu-set { border-top: 1px solid var(--dshu-line); }
+    .dsu-set-main { min-width: 0; flex: 1; }
+    .dsu-set-label { font-size: 12.5px; font-weight: 620; color: var(--dshu-fg); line-height: 1.5; }
+    .dsu-set-desc { margin-top: 1px; font-size: 11.2px; color: var(--dshu-dim); line-height: 1.55; }
+    .dsu-switch { flex: none; width: 34px; height: 20px; padding: 2px; border: none; border-radius: 999px; background: rgba(255, 255, 255, 0.13); position: relative; transition: background 0.16s; display: inline-flex; align-items: center; }
+    .dsu-switch.on { background: var(--dshu-accent); }
+    .dsu-switch .knob { width: 16px; height: 16px; border-radius: 50%; background: #f5f6fa; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); transition: transform 0.16s; display: block; }
+    .dsu-switch.on .knob { transform: translateX(14px); }
+    .dsu-switch:disabled { opacity: 0.4; }
+    .dsu-interval { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-top: 1px solid var(--dshu-line); font-size: 11.8px; color: var(--dshu-dim); }
+    .dsu-interval.off { opacity: 0.48; }
+    .dsu-interval .dsu-select { height: 28px; font-size: 11.5px; padding-left: 9px; }
+    .dsu-set-note { font-size: 11.2px; color: var(--dshu-dim); line-height: 1.65; margin: 9px 1px 0; }
+    .dsu-set-note b { color: var(--dshu-fg-2); font-weight: 560; }
+    .dsu-tabs { display: inline-flex; padding: 2px; border-radius: 8px; background: rgba(255, 255, 255, 0.055); gap: 2px; flex: none; }
+    .dshu-page[data-scheme='light'] .dsu-tabs { background: #eceff5; }
+    .dsu-tab { height: 25px; padding: 0 11px; border: none; border-radius: 6px; background: transparent; color: var(--dshu-dim); font-size: 11.5px; font-weight: 550; white-space: nowrap; }
+    .dsu-tab.on { background: var(--dshu-accent); color: #ffffff; box-shadow: 0 2px 8px rgba(74, 91, 240, 0.28); }
+    .dsu-codehint { margin: 0 0 9px; font-size: 11.5px; color: var(--dshu-dim); line-height: 1.65; }
+    .dsu-syncbtns { display: flex; flex-wrap: wrap; gap: 7px; }
+    .dsu-syncbtns .dsu-btn { height: 31px; font-size: 12px; }
+    .dsu-codebox { margin-top: 12px; padding: 12px 12px 11px; border-radius: 11px; border: 1px solid rgba(62, 207, 132, 0.28); background: rgba(27, 45, 36, 0.72); }
+    .dshu-page[data-scheme='light'] .dsu-codebox { background: #f0faf3; }
+    .dsu-codehead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+    .dsu-codeok { display: inline-flex; align-items: center; gap: 6px; color: var(--dshu-good-text); font-size: 12.5px; font-weight: 650; }
+    .dsu-codeok svg { width: 12px; height: 12px; }
+    .dsu-codemet { font-size: 10.8px; color: var(--dshu-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .dsu-codestr { margin: 0; padding: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.85; color: #f2f4f8; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; word-break: break-all; user-select: text; }
+    .dshu-page[data-scheme='light'] .dsu-codestr { color: #1f2937; }
+    .dsu-import { margin-top: 11px; padding: 12px; border-radius: 11px; border: 1px solid rgba(101, 116, 255, 0.34); background: rgba(101, 116, 255, 0.045); }
+    .dsu-import textarea, .dsu-srcinput { display: block; width: 100%; resize: vertical; border-radius: 8px; border: 1px solid var(--dshu-line-2); background: rgba(0, 0, 0, 0.18); color: var(--dshu-fg); padding: 9px 10px; font-size: 12px; line-height: 1.6; min-height: 76px; font-family: inherit; }
+    .dshu-page[data-scheme='light'] .dsu-import textarea, .dshu-page[data-scheme='light'] .dsu-srcinput { background: #ffffff; }
+    .dsu-import textarea::placeholder, .dsu-srcinput::placeholder { color: var(--dshu-faint); }
+    .dsu-import-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+    .dsu-import-foot .dsu-btn { height: 28px; font-size: 11.5px; }
+    .dsu-msg { font-size: 11.5px; line-height: 1.55; overflow-wrap: anywhere; }
+    .dsu-msg.ok { color: var(--dshu-good-text); }
+    .dsu-msg.bad { color: #ff9c9c; }
+    .dshu-page[data-scheme='light'] .dsu-msg.bad { color: #b91c1c; }
+    .dsu-msg.dim { color: var(--dshu-dim); }
+
+    .dsu-account { display: grid; gap: 5px; margin: 10px 0 0; padding: 11px 12px; border: 1px solid var(--dshu-line); border-radius: 11px; background: rgba(255, 255, 255, 0.018); }
+    .dsu-acc-row { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; font-size: 11.5px; line-height: 1.65; }
+    .dsu-acc-row dt { color: var(--dshu-dim); margin: 0; }
+    .dsu-acc-row dd { margin: 0; color: var(--dshu-fg-2); overflow-wrap: anywhere; }
+    .dsu-acc-row dd.ok { color: var(--dshu-good-text); }
+    .dsu-acc-row dd.warn { color: var(--dshu-warn-text); }
+    .dsu-acc-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 11px; }
+    .dsu-acc-actions .dsu-btn { height: 29px; font-size: 11.5px; }
+
+    /* plugin sources */
+    .dsu-src-list { display: grid; gap: 7px; }
+    .dsu-src { padding: 9px 11px; border: 1px solid var(--dshu-line); border-radius: 10px; background: rgba(255, 255, 255, 0.018); }
+    .dsu-src-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .dsu-src-name { font-size: 12.5px; font-weight: 620; color: var(--dshu-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dsu-src-meta { margin-top: 3px; font-size: 11px; color: var(--dshu-dim); display: flex; flex-wrap: wrap; gap: 3px 10px; }
+    .dsu-src-url { margin-top: 3px; font-size: 10.5px; color: var(--dshu-faint); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; line-height: 1.5; }
+    .dsu-src-tools { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; align-items: center; }
+    .dsu-src-tools .dsu-btn, .dsu-src-tools .dsu-act { height: 24px; font-size: 11px; padding: 0 8px; border-radius: 6px; }
+    .dsu-src-msg { font-size: 10.8px; color: var(--dshu-dim); }
+    .dsu-src-msg.ok { color: var(--dshu-good-text); }
+    .dsu-addlabel { display: block; margin: 13px 0 6px; font-size: 11.5px; color: var(--dshu-fg-2); font-weight: 560; }
+    .dsu-addlabel small { font-weight: 400; color: var(--dshu-dim); margin-left: 4px; }
+    .dsu-srcinput { min-height: 78px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+    .dsu-addrow { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+    .dsu-addrow .dsu-btn { height: 29px; font-size: 11.5px; }
+    .dsu-preset-title { margin: 15px 0 7px; font-size: 11.5px; font-weight: 580; color: var(--dshu-fg-2); }
+    .dsu-preset-title small { font-weight: 400; color: var(--dshu-dim); margin-left: 4px; }
+    .dsu-presets { display: grid; gap: 6px; }
+    .dsu-preset { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--dshu-line); background: rgba(255, 255, 255, 0.018); text-align: left; color: var(--dshu-fg); }
+    .dsu-preset:hover:not(:disabled) { border-color: rgba(101, 116, 255, 0.45); background: rgba(101, 116, 255, 0.07); }
+    .dsu-preset.added { opacity: 0.58; }
+    .dsu-preset-mark { flex: none; width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; background: rgba(101, 116, 255, 0.14); color: var(--dshu-accent-text); font-size: 11px; font-weight: 700; }
+    .dsu-preset-main { flex: 1; min-width: 0; }
+    .dsu-preset-name { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-size: 12px; font-weight: 600; line-height: 1.5; }
+    .dsu-preset-name small { font-weight: 400; font-size: 10.5px; color: var(--dshu-dim); }
+    .dsu-preset-desc { font-size: 10.8px; color: var(--dshu-dim); line-height: 1.5; margin-top: 1px; }
+    .dsu-preset-state { flex: none; font-size: 10.8px; color: var(--dshu-dim); white-space: nowrap; }
+    .dsu-preset-state.add { color: var(--dshu-accent-text); }
+    .dsu-src-error { margin-top: 8px; }
+    .dsu-src-retry { margin-top: 10px; }
+
+    /* ---------------------------------------------------------- responsive */
+    @media (max-width: 900px) {
+      .dshu-page { padding: 24px 22px 28px; }
+      .dsu-head { flex-wrap: wrap; gap: 12px; }
+      .dsu-head-actions { margin-left: 47px; justify-content: flex-start; }
+      .dsu-last { margin-right: auto; }
+      .dsu-list-head { grid-template-columns: 20px minmax(0, 1fr) 78px 118px 136px 86px; column-gap: 10px; }
+      .dsu-row { grid-template-columns: 20px 66px 118px 136px 86px; column-gap: 10px; }
+    }
+    @media (max-width: 760px) {
+      .dshu-page { padding: 20px 14px 26px; }
+      .dsu-card { border-radius: 12px; }
+      .dsu-list-head { display: none; }
+      .dsu-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'name ops' 'health health' 'vers status'; row-gap: 5px; column-gap: 8px; padding: 12px 14px; }
+      .dsu-cell-name { grid-area: name; }
+      .dsu-health { grid-area: health; padding-left: 27px; }
+      .dsu-vers { grid-area: vers; padding-left: 27px; flex-wrap: wrap; white-space: normal; }
+      .dsu-status { grid-area: status; align-items: flex-end; text-align: right; }
+      .dsu-ops { grid-area: ops; align-self: start; }
+      .dsu-check.cell { position: absolute; left: 14px; top: 16px; z-index: 2; }
+      .dsu-row.picking .dsu-cell-name { padding-left: 21px; }
+      .dsu-row.picking .dsu-health, .dsu-row.picking .dsu-vers { padding-left: 48px; }
+      .dsu-detail { margin: -1px 12px 11px; }
+      .dsu-group-head { padding-left: 14px; padding-right: 14px; }
+      .dsu-pickbar, .dsu-foot { padding-left: 14px; padding-right: 14px; }
+      .dsu-head-actions { margin-left: 0; width: 100%; }
+      .dsu-last { flex: 1 0 100%; margin: 0 0 2px; }
+      .dsu-bar { align-items: flex-start; }
+      .dsu-bar-right { margin-left: 0; justify-content: flex-start; }
+      .dsu-overlay { justify-content: center; padding: 64px 10px 16px; align-items: flex-start; }
+      .dsu-sheet { width: min(456px, calc(100vw - 20px)); max-height: calc(100dvh - 80px); padding: 17px 14px 15px; }
+      .dshu-page .dsu-h1 { font-size: 27px; }
+    }
+
+    /* ---- v1.1.2: real component bindings (the draft above was a standalone mockup) ---- */
+    /* The Host gives the panel one fixed-height slot but no scroll container.
+       Keep the page itself scrollable so wheel/touch and the scrollbar work. */
+    .dshu-page.dsu-shell { height: 100%; max-height: 100%; min-height: 0; padding: 26px 30px 32px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(139, 145, 158, 0.45) transparent; }
+    .dsu-shell button, .dsu-shell select, .dsu-shell textarea, .dsu-shell input { font-family: inherit; }
+    .dsu-shell button { cursor: pointer; }
+    .dsu-shell button:disabled { cursor: default; }
+    .dsu-mark { width: 36px; height: 36px; border-radius: 0; display: inline-grid; place-items: center; flex: none; color: var(--dshu-accent-text); background: transparent; border: none; }
+    .dsu-mark svg { display: block; width: 36px; height: 36px; }
+    .dsu-btn.accent, .dsu-btn.dsu-btn-accent { background: var(--dshu-accent); border-color: transparent; color: #ffffff; font-weight: 620; }
+    .dsu-btn.accent:hover:not(:disabled), .dsu-btn.dsu-btn-accent:hover:not(:disabled) { background: var(--dshu-accent-hi); border-color: transparent; }
+    .dsu-btn.soft, .dsu-btn.dsu-btn-soft { background: rgba(255, 255, 255, 0.05); }
+    .dshu-page[data-scheme='light'] .dsu-btn.accent { color: #ffffff; }
+    .dshu-page[data-scheme='light'] .dsu-btn.accent:disabled { opacity: 1; color: #7d88ad; background: #e7eaf6; border-color: transparent; box-shadow: none; }
+    .dsu-btn.warn { color: #2a1a03; background: var(--dshu-warn); border-color: transparent; font-weight: 650; }
+    .dsu-btn.dsu-danger { color: #ffffff; background: #dc2626; border-color: transparent; font-weight: 650; box-shadow: 0 3px 10px rgba(220, 38, 38, 0.22); }
+    .dsu-btn.dsu-danger:hover:not(:disabled) { color: #ffffff; background: #b91c1c; border-color: transparent; }
+    .dshu-page[data-scheme='light'] .dsu-btn.dsu-danger { color: #ffffff; background: #dc2626; box-shadow: none; }
+    .dshu-page[data-scheme='light'] .dsu-btn.dsu-danger:hover:not(:disabled) { color: #ffffff; background: #b91c1c; }
+    .dsu-btn.danger { color: #ffb1b1; border-color: rgba(248, 113, 113, 0.36); background: rgba(248, 113, 113, 0.08); }
+    .dsu-btn.dsu-sm { height: 28px; padding: 0 11px; font-size: 12px; border-radius: 8px; }
+    .dsu-btn.dsu-up { color: var(--dshu-accent-text); border-color: rgba(101, 116, 255, 0.44); background: rgba(101, 116, 255, 0.15); font-weight: 620; }
+    .dsu-btn.dsu-repair { height: 28px; padding: 0 11px; color: var(--dshu-warn-text); border-color: rgba(245, 165, 36, 0.44); background: rgba(245, 165, 36, 0.12); font-size: 12px; font-weight: 620; border-radius: 8px; }
+    .dsu-btn.dsu-repair:hover:not(:disabled) { background: rgba(245, 165, 36, 0.22); }
+
+    /* six real columns: checkbox | origin + name | health | versions | status | actions */
+    .dsu-list-head, .dsu-row { display: grid; grid-template-columns: 20px minmax(112px, 1fr) 124px 138px 148px 148px; column-gap: 10px; align-items: center; }
+    .dsu-list-head { padding: 11px 18px 10px; background: rgba(255, 255, 255, 0.012); border-bottom: 1px solid var(--dshu-line); }
+    .dsu-list-head .dsu-check { justify-self: start; }
+    .dsu-th.name { padding-left: 0; }
+    .dsu-th.ext, .dsu-th.ver, .dsu-th.st { justify-self: start; }
+    .dsu-th.op { justify-self: end; }
+    .dsu-row { padding: 9px 18px; min-height: 46px; border-top: 1px solid transparent; position: relative; }
+    .dsu-row.quiet .dsu-name-text { font-weight: 520; color: var(--dshu-fg-2); }
+    .dsu-pkcell { display: inline-flex; align-items: center; justify-content: flex-start; width: 20px; min-height: 20px; }
+    .dsu-pkcell input { width: 14px; height: 14px; margin: 0; accent-color: var(--dshu-accent); cursor: pointer; }
+    .dsu-origin-host { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .dsu-origin.npm { color: var(--dshu-dim); }
+    .dsu-origin.local { color: var(--dshu-dim); }
+    .dsu-namebtn { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 0; border: none; background: transparent; color: inherit; text-align: left; line-height: 1.5; }
+    .dsu-namebtn:hover .dsu-name-text { color: var(--dshu-fg); }
+    .dsu-name-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 610; color: var(--dshu-fg); letter-spacing: 0.005em; }
+    .dsu-namebtn .dsu-chev { flex: none; width: 12px; height: 12px; color: var(--dshu-faint); transition: transform 0.15s, color 0.15s; }
+    .dsu-row.open .dsu-namebtn .dsu-chev { color: var(--dshu-accent-text); transform: rotate(180deg); }
+    .dsu-health { justify-self: start; width: 100%; font-size: 11.5px; color: var(--dshu-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+    .dsu-health.good { color: var(--dshu-dim); opacity: 1; }
+    .dsu-health.bad { color: var(--dshu-bad); font-weight: 600; }
+    .dsu-vers { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+    .dsu-vcur { color: var(--dshu-fg-2); }
+    .dsu-vto { color: var(--dshu-accent-text); font-weight: 660; }
+    .dsu-arrow { color: var(--dshu-faint); font-size: 11px; }
+    .dsu-status { justify-self: start; min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
+    .dsu-sline { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; font-size: 12px; line-height: 1.5; color: var(--dshu-fg-2); white-space: nowrap; }
+    .dsu-sline .dsu-txt { overflow: hidden; text-overflow: ellipsis; }
+    .dsu-status.tone-good .dsu-sline { color: #c8cede; }
+    .dsu-status.tone-accent .dsu-sline { color: var(--dshu-accent-text); font-weight: 560; }
+    .dsu-status.tone-bad .dsu-sline { color: #ff9c9c; }
+    .dsu-status.tone-warn .dsu-sline { color: var(--dshu-warn-text); }
+    .dsu-status.tone-dim .dsu-sline { color: var(--dshu-dim); }
+    .dshu-page[data-scheme='light'] .dsu-status.tone-good .dsu-sline { color: #3d4758; }
+    .dsu-dot.dim { background: #737b89; }
+    .dsu-snote { padding-left: 13px; font-size: 11px; line-height: 1.42; color: var(--dshu-dim); overflow-wrap: anywhere; }
+    .dsu-ops { justify-self: end; width: 100%; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+    .dsu-ops .dsu-btn.dsu-up, .dsu-ops .dsu-btn.dsu-repair { padding-left: 9px; padding-right: 9px; }
+    /* Uninstall is a row-level action of its own: always visible, never hidden in details. */
+    .dsu-kill { flex: none; height: 27px; padding: 0 8px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--dshu-dim); font-size: 11.5px; font-weight: 520; line-height: 1; white-space: nowrap; transition: color 0.12s, background 0.12s, border-color 0.12s; }
+    .dsu-kill:hover:not(:disabled) { color: #ff9c9c; background: rgba(248, 113, 113, 0.09); border-color: rgba(248, 113, 113, 0.25); }
+    .dsu-kill.armed { color: #ffd0d0; background: rgba(248, 113, 113, 0.2); border-color: rgba(248, 113, 113, 0.52); font-weight: 640; }
+    .dsu-kill:disabled { opacity: 0.42; }
+    .dshu-page[data-scheme='light'] .dsu-kill:hover:not(:disabled) { color: #b91c1c; background: #fff1f1; border-color: #fecaca; }
+    .dshu-page[data-scheme='light'] .dsu-kill.armed { color: #991b1b; background: #fee2e2; border-color: #f87171; }
+    .dsu-btn.dsu-bulk { gap: 5px; padding: 0 11px; color: #ffffff; border-color: #dc2626; background: #dc2626; font-weight: 650; box-shadow: 0 3px 10px rgba(220, 38, 38, 0.22); }
+    .dsu-btn.dsu-bulk:hover:not(:disabled) { color: #ffffff; border-color: #b91c1c; background: #b91c1c; }
+    .dsu-btn.dsu-bulk.on { color: #ffffff; border-color: #f87171; background: #b42318; box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.24); }
+    .dsu-btn.dsu-bulk.on:hover:not(:disabled) { color: #ffffff; border-color: #fca5a5; background: #991b1b; }
+    .dshu-page[data-scheme='light'] .dsu-btn.dsu-bulk { color: #ffffff; border-color: #dc2626; background: #dc2626; box-shadow: none; }
+    .dshu-page[data-scheme='light'] .dsu-btn.dsu-bulk:hover:not(:disabled) { color: #ffffff; border-color: #b91c1c; background: #b91c1c; }
+    .dshu-page[data-scheme='light'] .dsu-btn.dsu-bulk.on { color: #ffffff; border-color: #b91c1c; background: #b91c1c; box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.16); }
+    .dsu-more svg { transition: transform 0.15s; }
+    .dsu-more.on svg { transform: rotate(180deg); color: var(--dshu-accent-text); }
+    .dsu-item.open > .dsu-row { background: var(--dshu-open); box-shadow: inset 2px 0 0 var(--dshu-accent); }
+    .dsu-detail { margin: -1px 18px 11px 56px; }
+    .dsu-desc { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .dsu-act { cursor: pointer; text-decoration: none; font-family: inherit; }
+    .dsu-act:disabled { opacity: 0.45; }
+    .dsu-act.accent { color: var(--dshu-accent-text); border-color: rgba(101, 116, 255, 0.42); background: rgba(101, 116, 255, 0.15); }
+    .dsu-act.danger { color: #ffb1b1; border-color: rgba(248, 113, 113, 0.34); background: rgba(248, 113, 113, 0.07); }
+    .dsu-act.danger:hover:not(:disabled) { color: #ffd6d6; border-color: #ff8a8a; }
+    .dsu-act.warn { color: var(--dshu-warn-text); border-color: rgba(245, 165, 36, 0.35); }
+    .dsu-act.warn:hover:not(:disabled) { color: var(--dshu-warn-text); border-color: var(--dshu-warn); }
+    .dsu-step-text span { display: block; font-size: 11px; color: var(--dshu-dim); line-height: 1.55; margin-top: 1px; }
+    .dsu-repair-alt { font-size: 11px; color: var(--dshu-dim); margin-left: 2px; line-height: 1.55; }
+    .dsu-repair-actions .dsu-btn.warn { color: #2a1a03; }
+    .dsu-footinfo { font-variant-numeric: tabular-nums; }
+    .dsu-pgbtn { width: auto; height: 26px; min-width: 24px; padding: 0 9px; display: inline-flex; align-items: center; justify-content: center; gap: 3px; font-size: 11.5px; border-radius: 7px; border: 1px solid var(--dshu-line); background: transparent; color: var(--dshu-fg-2); }
+    .dsu-pgbtn:hover:not(:disabled) { color: var(--dshu-fg); border-color: var(--dshu-line-2); }
+    .dsu-pgbtn:disabled { opacity: 0.35; }
+    .dsu-pickbar .dsu-btn.warn { color: #2a1a03; }
+    .dsu-empty { grid-column: 1 / -1; }
+    .dsu-toast span { min-width: 0; overflow-wrap: anywhere; }
+    .dsu-toast button { cursor: pointer; font-size: 16px; line-height: 1; }
+    .dsu-overlay .dsu-sheet { scrollbar-color: rgba(139, 145, 158, 0.45) transparent; }
+
+    /* masked sync code + picker */
+    .dsu-codemask { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(62, 207, 132, 0.16); background: rgba(0, 0, 0, 0.2); color: #b9d8c8; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; letter-spacing: 0.12em; line-height: 1.6; white-space: nowrap; overflow: hidden; user-select: none; }
+    .dshu-page[data-scheme='light'] .dsu-codemask { background: #e8f5ed; color: #256046; border-color: #c4e8d4; }
+    .dsu-codestr { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .dsu-codestr .dsu-act { height: 25px; padding: 0 9px; font-size: 11px; }
+    .dsu-picker { margin-top: 11px; padding: 11px; border-radius: 11px; border: 1px solid var(--dshu-line); background: rgba(255, 255, 255, 0.018); }
+    .dsu-pk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; color: var(--dshu-dim); }
+    .dsu-pk-head b { color: var(--dshu-fg); font-weight: 650; }
+    .dsu-pk-list { display: grid; gap: 4px; max-height: 230px; overflow: auto; padding-right: 2px; scrollbar-width: thin; }
+    .dsu-pk { display: flex; align-items: center; gap: 8px; padding: 6px 7px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
+    .dsu-pk:hover { background: rgba(255, 255, 255, 0.035); }
+    .dsu-pk.on { background: rgba(101, 116, 255, 0.09); border-color: rgba(101, 116, 255, 0.17); }
+    .dsu-pk.off { opacity: 0.5; cursor: default; }
+    .dsu-pk input { accent-color: var(--dshu-accent); flex: none; margin: 0; }
+    .dsu-pk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .dsu-pk-name { font-size: 12px; font-weight: 580; color: var(--dshu-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dsu-pk-name small { color: var(--dshu-dim); font-weight: 400; font-size: 10.5px; }
+    .dsu-pk-spec { font-size: 10.5px; color: var(--dshu-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .dsu-pk-state { flex: none; font-size: 10.5px; color: var(--dshu-dim); white-space: nowrap; }
+    .dsu-pk-state.ok { color: var(--dshu-good-text); }
+    .dsu-pk-state.warn { color: var(--dshu-warn-text); }
+    .dsu-pk-state.bad { color: #ff9c9c; }
+    .dsu-pk-state.accent { color: var(--dshu-accent-text); }
+    .dsu-pk-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--dshu-line); }
+    .dsu-pk-foot .dsu-act { height: 26px; padding: 0 9px; font-size: 11px; }
+    .dsu-pk-foot .dsu-btn { height: 27px; padding: 0 10px; font-size: 11.5px; }
+    .dsu-pk-grow { flex: 1; }
+
+    /* source presets are real buttons */
+    .dsu-preset { width: 100%; font: inherit; color: var(--dshu-fg); cursor: pointer; }
+    .dsu-preset:disabled { cursor: default; }
+    .dsu-preset.added .dsu-preset-mark { opacity: 0.7; }
+    .dsu-src-name { flex: 1; }
+
+    @media (max-width: 900px) {
+      .dsu-list-head, .dsu-row { grid-template-columns: 20px minmax(104px, 1fr) 112px 124px 118px 140px; column-gap: 8px; }
+      .dsu-list-head { padding-left: 14px; padding-right: 14px; }
+      .dsu-row { padding-left: 14px; padding-right: 14px; }
+      .dsu-detail { margin-left: 12px; margin-right: 12px; }
+      .dsu-status { max-width: 132px; }
+      .dsu-th { font-size: 11.5px; }
+    }
+    @media (max-width: 760px) {
+      .dsu-list-head { display: none; }
+      .dsu-row { grid-template-columns: 20px minmax(0, 1fr) auto; grid-template-areas: 'pick name ops' 'pick health health' 'pick vers status'; row-gap: 5px; column-gap: 8px; padding: 12px 14px; align-items: center; }
+      .dsu-pkcell { grid-area: pick; align-self: start; margin-top: 2px; min-height: 0; }
+      .dsu-origin-host { grid-area: name; }
+      .dsu-health { grid-area: health; padding-left: 27px; }
+      .dsu-vers { grid-area: vers; padding-left: 27px; flex-wrap: wrap; white-space: normal; }
+      .dsu-status { grid-area: status; align-items: flex-end; text-align: right; justify-self: end; }
+      .dsu-ops { grid-area: ops; align-self: start; width: auto; }
+      .dsu-detail { margin: -1px 12px 11px; }
+      .dsu-overlay { justify-content: center; padding: 64px 10px 16px; }
+      .dsu-sheet { width: min(456px, calc(100vw - 20px)); max-height: calc(100dvh - 80px); padding: 17px 14px 15px; }
+      .dsu-import-foot { align-items: flex-start; flex-direction: column; }
+    }
+
+    /* ---- readability pass: larger type, clearer hierarchy, tighter data columns ---- */
+    .dsu-h1 { font-size: 36px; line-height: 1.12; font-weight: 780; letter-spacing: 0.01em; }
+    .dsu-sub { margin-top: 6px; font-size: 14px; line-height: 1.5; color: var(--dshu-fg-2); opacity: 0.8; }
+    .dsu-head-actions { padding-top: 3px; }
+    .dsu-last { font-size: 12px; margin-right: 4px; }
+    .dsu-btn { height: 34px; padding: 0 14px; border-radius: 10px; font-size: 13.5px; font-weight: 590; gap: 6px; }
+    .dsu-btn svg { width: 15px; height: 15px; }
+    .dsu-btn.dsu-sm { height: 30px; padding: 0 12px; border-radius: 8px; font-size: 12.5px; }
+    .dsu-btn.dsu-repair { padding: 0 12px; font-size: 12.5px; }
+    .dsu-bar { margin: 20px 0 13px; }
+    .dsu-chips, .dsu-filters { gap: 7px; }
+    .dsu-chip { height: 32px; padding: 0 14px; gap: 7px; font-size: 13.5px; font-weight: 560; }
+    .dsu-chip b { font-weight: 690; }
+    .dsu-bar-right { gap: 8px; }
+    .dsu-pick { gap: 7px; font-size: 13px; }
+    .dsu-bar .dsu-select, .dsu-pick .dsu-select { height: 32px; padding: 0 28px 0 11px; border-radius: 9px; font-size: 13px; max-width: 208px; }
+    .dsu-bar .dsu-btn { height: 32px; padding: 0 15px; font-size: 13px; }
+    .dsu-list-head { padding: 13px 18px 12px; }
+    .dsu-th { font-size: 14px; font-weight: 720; letter-spacing: 0.035em; color: #f0f2f6; }
+    .dshu-page[data-scheme='light'] .dsu-th { color: #232b3a; }
+    .dsu-group-head { padding: 11px 18px 8px; font-size: 14px; font-weight: 700; color: #eef0f5; }
+    .dshu-page[data-scheme='light'] .dsu-group-head { color: #1f2937; }
+    .dsu-group-count { margin-left: 6px; font-size: 13px; font-weight: 560; color: var(--dshu-dim); }
+    .dsu-group-note { margin-left: 9px; font-size: 12.5px; font-weight: 450; color: var(--dshu-dim); }
+    .dsu-row { padding: 10px 18px; min-height: 48px; }
+    .dsu-origin { font-size: 11px; padding: 2px 7px; line-height: 1.55; border-radius: 6px; }
+    .dsu-origin-host { gap: 8px; }
+    .dsu-namebtn { gap: 6px; }
+    .dsu-name-text { font-size: 14.5px; font-weight: 625; letter-spacing: 0.002em; }
+    .dsu-row.quiet .dsu-name-text { font-weight: 540; }
+    .dsu-namebtn .dsu-chev { width: 14px; height: 14px; }
+    .dsu-health { font-size: 13px; }
+    .dsu-health.bad { font-weight: 620; }
+    .dsu-vers { gap: 7px; font-size: 13.5px; }
+    .dsu-arrow { font-size: 13px; }
+    .dsu-vto { font-weight: 680; }
+    .dsu-sline { gap: 7px; font-size: 13.5px; font-weight: 540; }
+    .dsu-status.tone-good .dsu-sline { color: #d4d9e5; }
+    .dsu-status.tone-accent .dsu-sline { font-weight: 610; }
+    .dsu-snote { padding-left: 0; font-size: 12px; line-height: 1.5; color: var(--dshu-dim); }
+    .dsu-more { width: 28px; height: 28px; border-radius: 8px; }
+    .dsu-more svg { width: 16px; height: 16px; }
+    .dsu-detail { margin: -1px 18px 12px 58px; padding: 15px 17px 16px; border-radius: 12px; }
+    .dsu-desc { margin-bottom: 11px; font-size: 14px; line-height: 1.7; color: var(--dshu-fg-2); }
+    .dsu-facts { gap: 7px; }
+    .dsu-fact { min-height: 26px; padding: 3px 9px; gap: 6px; border-radius: 7px; font-size: 12px; }
+    .dsu-fact svg { width: 12px; height: 12px; }
+    .dsu-actrow { gap: 7px; margin-top: 12px; }
+    .dsu-act { height: 30px; padding: 0 13px; gap: 6px; border-radius: 8px; font-size: 13px; font-weight: 530; }
+    .dsu-act svg { width: 12px; height: 12px; }
+
+    /* A narrower Host window leaves roughly 760px for the page (sidebar open).
+       Stack each row there instead of squeezing or truncating the package name. */
+    /* 1000–1239px viewports still leave enough room for one dense line if the
+       trailing columns size to their content instead of using fixed widths. */
+    @media (min-width: 1000px) and (max-width: 1239px) {
+      .dsu-list-head { display: none; }
+      .dsu-row { grid-template-columns: 20px minmax(0, 1fr) auto auto auto 28px; grid-template-areas: 'pick name health vers status ops'; column-gap: 8px; padding: 12px 16px; align-items: center; }
+      .dsu-pkcell { grid-area: pick; min-height: 0; }
+      .dsu-origin-host { grid-area: name; }
+      .dsu-health { grid-area: health; justify-self: end; text-align: right; }
+      .dsu-vers { grid-area: vers; justify-self: end; }
+      .dsu-status { grid-area: status; align-items: flex-end; justify-self: end; max-width: 150px; }
+      .dsu-ops { grid-area: ops; align-self: center; justify-self: end; width: 28px; }
+      .dsu-detail { margin: -1px 12px 11px; }
+    }
+
+    /* Below 1000px the sidebar leaves too little room for six columns. */
+    @media (min-width: 761px) and (max-width: 999px) {
+      .dsu-list-head { display: none; }
+      .dsu-row { grid-template-columns: 20px minmax(0, 1fr) auto auto; grid-template-areas: 'pick name status ops' 'pick health vers vers'; row-gap: 6px; column-gap: 8px; padding: 11px 16px; align-items: center; }
+      .dsu-pkcell { grid-area: pick; align-self: start; margin-top: 2px; min-height: 0; }
+      .dsu-origin-host { grid-area: name; }
+      .dsu-health { grid-area: health; justify-self: start; text-align: left; }
+      .dsu-vers { grid-area: vers; justify-self: end; }
+      .dsu-status { grid-area: status; align-items: flex-end; justify-self: end; max-width: 210px; }
+      .dsu-ops { grid-area: ops; align-self: start; justify-self: end; width: auto; }
+      .dsu-detail { margin: -1px 12px 11px; }
+    }
+
+    @media (min-width: 1240px) {
+      .dsu-list-head, .dsu-row { grid-template-columns: 20px minmax(0, 1fr) 112px 134px 126px 86px; column-gap: 12px; }
+      .dsu-th.ext, .dsu-th.ver { justify-self: end; }
+      .dsu-th.st { justify-self: center; }
+      .dsu-th.op { justify-self: start; }
+      .dsu-health { justify-self: end; text-align: right; }
+      .dsu-vers { justify-self: end; }
+      .dsu-status { justify-self: center; align-items: center; }
+      .dsu-ops { justify-self: start; justify-content: flex-start; }
+    }
+    @media (max-width: 760px) {
+      .dshu-page.dsu-shell { padding: 18px 14px 24px; }
+    }
+    `;
 
     /**
-     * Glyph shown in the left sidebar: a circular arrow drawn with a stroke ring
-     * plus one solid arrowhead. The status dot is a fixed-size HTML span, because
-     * the owner asks for 16–18 px and a dot drawn in the 36-unit viewBox would
-     * shrink well under 3 px there.
+     * The updater's one visual identity, shared by the sidebar glyph, the page
+     * heading and icon.svg: a periwinkle circular arrow with a corner arrow,
+     * sitting on the same rounded indigo tile (#242849 / #b8c3ff).
+     */
+    function UpdaterMark(props) {
+      const size = props?.size && props.size > 0 ? props.size : 36;
+      return h('svg', {
+        viewBox: '0 0 36 36', width: size, height: size, 'aria-hidden': true, focusable: 'false', style: { display: 'block' },
+      },
+        h('path', {
+          d: 'M18 9.5A11 11 0 1 0 29 20.5',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 3.2,
+          strokeLinecap: 'round',
+        }),
+        h('path', { d: 'M18.6 5.4L25.4 9.5L18.6 13.6Z', fill: 'currentColor' }));
+    }
+
+    /**
+     * Glyph shown in the left sidebar. The status dot is a fixed-size HTML span,
+     * because a dot drawn in the 36-unit viewBox would be sub-pixel at 18 px.
      */
     function UpdaterGlyph(props) {
       const state = useStore();
@@ -1862,25 +2295,7 @@ window.__ModuleLoader__.load({
       return h(
         'span',
         { style: { position: 'relative', display: 'inline-flex', overflow: 'visible' } },
-        h(
-          'svg',
-          {
-            viewBox: '0 0 36 36',
-            width: size,
-            height: size,
-            'aria-hidden': true,
-            focusable: 'false',
-            style: { display: 'block' },
-          },
-          h('path', {
-            d: 'M18 9.5A11 11 0 1 0 29 20.5',
-            fill: 'none',
-            stroke: 'currentColor',
-            strokeWidth: 3.2,
-            strokeLinecap: 'round',
-          }),
-          h('path', { d: 'M18.6 5.4L25.4 9.5L18.6 13.6Z', fill: 'currentColor' }),
-        ),
+        h(UpdaterMark, { size }),
         hasError
           ? h('span', {
               'aria-hidden': true,
@@ -2298,7 +2713,7 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'dshu-btn dshu-btn-source dshu-btn-sm',
                   title: text(links.sourceText) || name,
-                  disabled: !text(links.sourceText),
+                  disabled: !links.local || !text(links.sourceText),
                   onClick: () => {
                     void runOpenPath(text(links.sourceText));
                   },
@@ -2465,14 +2880,91 @@ window.__ModuleLoader__.load({
     }
 
     /** The panel that id `updater` selects in the main column. */
+    const DSU_ICONS = {
+      refresh: ['M20 12a8 8 0 1 1-2.34-5.66', 'M20 4v5h-5'],
+      sliders: ['M4 7h8', 'M16 7h4', 'M4 17h3', 'M11 17h9', 'M15 4v6', 'M8 14v6'],
+      layers: ['M12 3 3 8l9 5 9-5-9-5Z', 'M3 12.5l9 5 9-5', 'M3 16.5l9 5 9-5'],
+      check: ['M5 12.5l4.5 4.5L19 7.5'],
+      close: ['M6 6l12 12', 'M18 6L6 18'],
+      down: ['M6 9l6 6 6-6'],
+      up: ['M6 15l6-6 6 6'],
+      external: ['M14 4h6v6', 'M20 4l-9 9', 'M18 14v5H5V7h5'],
+      copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
+      arrow: ['M5 12h14', 'M13 6l6 6-6 6'],
+      plug: ['M9 3v5', 'M15 3v5', 'M6 8h12v3a6 6 0 0 1-12 0V8Z', 'M12 17v4'],
+      wrench: ['M14.7 6.3a4 4 0 0 0-5.2 5.2L4 17l3 3 5.5-5.5a4 4 0 0 0 5.2-5.2l-2.6 2.6-2.6-2.6 2.2-3Z'],
+      copycheck: ['M5 12.5l4 4L19 6'],
+      retire: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13'],
+      power: ['M12 3v8', 'M6.3 6.8a8 8 0 1 0 11.4 0'],
+    };
+
+    function DsuIcon(props) {
+      const name = props && props.name;
+      const size = (props && props.size) || 16;
+      return h(
+        'svg',
+        {
+          className: `dsu-ic${props && props.className ? ` ${props.className}` : ''}`,
+          viewBox: '0 0 24 24',
+          width: size,
+          height: size,
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.8,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': 'true',
+          focusable: 'false',
+        },
+        (DSU_ICONS[name] || []).map((d) => h('path', { key: d, d })),
+      );
+    }
+
+    /** Verified format=1 indexes. Only add a preset here after a real fetch. */
+    const DSU_PRESETS = [
+      { id: 'dshopen', mark: '开', name: 'dshopen 开放市场', note: '社区开放目录', desc: '开放收录的 DSH 插件市场索引。', url: 'https://dshopen.org/index.json' },
+      { id: 'dshso', mark: '验', name: 'DSH.SO 认证市场', note: '全量', desc: '安装验证与安全审计目录 · 约 1.8 万个条目。', url: 'https://cdn.dsh.so/market/index.json' },
+      { id: 'dshso-top', mark: '榜', name: 'DSH.SO 精选榜', note: '精选', desc: '排行榜精选索引，体积小、读取快 · 约 1200 个条目。', url: 'https://cdn.dsh.so/market/top-rank.json' },
+      { id: 'dshmarket', mark: '市', name: 'dsh.market', note: '社区', desc: '社区插件索引 · 约 8900 个条目。', url: 'https://dshmarket.com/index.json' },
+      { id: 'awesome', mark: 'A', name: 'Awesome DSH Plugin', note: '精选', desc: 'awesome-dsh-plugin.com 官方索引 · 约 9000 个条目。', url: 'https://awesome-dsh-plugin.com/index.json' },
+      { id: 'awesome-cdn', mark: '镜', name: 'Awesome DSH Plugin', note: 'jsDelivr 镜像', desc: '同一个目录的 CDN 镜像，主站慢时可切换。', url: 'https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json' },
+      { id: 'dshfind', mark: 'F', name: 'DSH Find', note: '搜索', desc: 'dshfind 的社区搜索索引 · 约 1.25 万条。', url: 'https://api.dshfind.com/market/dsh-index.json' },
+    ];
+
     function UpdaterPage() {
       const state = useStore();
       const started = React.useRef(false);
-      /**
-       * Pick the colour scheme from the theme itself: a light theme has dark body
-       * text, a dark theme has light body text. Reading the resolved colour beats
-       * trusting prefers-color-scheme, which the in-app theme does not have to follow.
-       */
+      const toastTimer = React.useRef(null);
+      const [openRows, setOpenRows] = React.useState(() => new Set());
+      const [confirmKill, setConfirmKill] = React.useState(null);
+      const [copiedTag, setCopiedTag] = React.useState('');
+      const [notice, setNotice] = React.useState(null);
+      const [sheet, setSheet] = React.useState(null);
+      const [syncTab, setSyncTab] = React.useState('code');
+      const [sourceDraft, setSourceDraft] = React.useState('');
+      const [sourceCopied, setSourceCopied] = React.useState('');
+      const [confirmSource, setConfirmSource] = React.useState('');
+      const [autoReloading, setAutoReloading] = React.useState(false);
+
+      const flash = (message, tone = 'ok') => {
+        if (toastTimer.current) clearTimeout(toastTimer.current);
+        setNotice({ text: message, tone });
+        toastTimer.current = setTimeout(() => setNotice(null), 4200);
+      };
+      const copyText = async (value, tag, success) => {
+        try {
+          if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error('剪贴板不可用');
+          await navigator.clipboard.writeText(value);
+          setCopiedTag(tag);
+          setTimeout(() => setCopiedTag((current) => (current === tag ? '' : current)), 2600);
+          if (success) flash(success);
+          return true;
+        } catch (error) {
+          flash(`复制失败：${describe(error)}`, 'bad');
+          return false;
+        }
+      };
+
       const probeScheme = () => {
         const page = document.querySelector('.dshu-page');
         if (!page) return;
@@ -2485,1374 +2977,607 @@ window.__ModuleLoader__.load({
         if (!parts) return;
         const [r, g, b] = parts.slice(0, 3).map(Number);
         const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-        const scheme = luminance > 0.5 ? 'light' : 'dark';
+        // The probe reads the label (foreground) color: light text belongs to
+        // a dark surface, dark text to a light surface.
+        const scheme = luminance > 0.5 ? 'dark' : 'light';
         if (page.dataset.scheme !== scheme) page.dataset.scheme = scheme;
-      };
-      const [sourceDraft, setSourceDraft] = React.useState('');
-      /** URL whose diagnosis prompt was just copied, shown as a short confirmation. */
-      const [sourceCopied, setSourceCopied] = React.useState('');
-
-      const copySourcePrompt = async (row) => {
-        try {
-          await navigator.clipboard.writeText(buildSourcePrompt(row));
-          setSourceCopied(text(row.url));
-          setTimeout(() => setSourceCopied(''), 1800);
-        } catch (error) {
-          commit({ error: describe(error), errorSource: 'source' });
-        }
       };
 
       React.useEffect(() => {
         if (started.current) return;
         started.current = true;
-        // Opening the panel only reads the stored report: a full cycle queries the
-        // whole registry and would stall the panel. The Host checks in the
-        // background, and the button starts a cycle when the user wants one.
-        // A fresh visit also starts from the initial view: no code left over from
-        // last time, no expanded import box, first page of the list.
         commit({ syncCode: null, codeCopied: false, showImport: false, codeInput: '', page: 1 });
-        // The theme can change at any time, so the scheme is re-read whenever the
-        // panel mounts and after every report refresh (the effect below).
         requestAnimationFrame(probeScheme);
         void readStatus().then((report) => {
-          // A hand-off to DeepSeek happens in another conversation: it can upgrade,
-          // install a peer or remove a plugin behind this panel's back. Reading the
-          // stored report alone would keep showing the state from before that work,
-          // so a stale report triggers one silent re-check on open.
-          const finished = Number(report?.finishedAt) || 0;
+          const finished = Number(report && report.finishedAt) || 0;
           const ageMinutes = (Date.now() - finished) / 60000;
-          // `updated` is the previous run's transient verdict. After a page reload —
-          // exactly what the reload banner asks for — it would keep the banner alive
-          // and the rows marked "updated" until the user pressed Check by hand. One
-          // silent cycle settles them to "current" on its own.
-          const justUpdated = (report?.plugins ?? []).some((row) => text(row.status) === 'updated');
-          if (!report || finished === 0 || ageMinutes > STALE_REPORT_MINUTES || justUpdated) {
-            void runCheck();
-          }
+          const justUpdated = ((report && report.plugins) || []).some((row) => text(row.status) === 'updated');
+          if (!report || finished === 0 || ageMinutes > STALE_REPORT_MINUTES || justUpdated) void runCheck();
         });
         void refreshAccount();
+        return () => {
+          if (toastTimer.current) clearTimeout(toastTimer.current);
+        };
       }, []);
 
       React.useEffect(() => {
         requestAnimationFrame(probeScheme);
       });
 
+      /**
+       * Reload after any real install, whether it came from a row button, the
+       * upgrade-all batch, or a silent background check. The Host's monotonic
+       * install sequence is observed in `commit`, so no transient toast or
+       * per-click action has to be tracked here. A package transaction must be
+       * completely over before the page is refreshed.
+       */
+      const refreshPending = Boolean(state.refreshPending);
+      const liveForRefresh = state.report;
+      const refreshBusy = Boolean(state.actionBusy) || Boolean(state.loading) || Boolean(state.upgradeBusy)
+        || Boolean(liveForRefresh && (liveForRefresh.running
+          || (liveForRefresh.upgradeAll && liveForRefresh.upgradeAll.running)
+          || (liveForRefresh.sync && liveForRefresh.sync.running)))
+        || Boolean(state.accountBusy) || Boolean(state.syncBusy);
+      React.useEffect(() => {
+        if (!refreshPending || refreshBusy) {
+          if (autoReloading) setAutoReloading(false);
+          return undefined;
+        }
+        setAutoReloading(true);
+        const timer = setTimeout(() => {
+          try {
+            window.location.reload();
+          } catch (error) {
+            setAutoReloading(false);
+            commit({ refreshPending: false });
+            flash('页面自动刷新失败，请手动刷新（Ctrl+R / ⌘R）。', 'bad');
+          }
+        }, 1200);
+        return () => clearTimeout(timer);
+      }, [refreshPending, refreshBusy]);
+
       const live = state.report;
-      const liveRows = live ? (live.plugins ?? []).length || (live.errors ?? []).length : 0;
-      // Keep the previous finished report on screen while a new run fills in.
-      const display = liveRows ? live : state.settled ?? live;
-      const syncRunning = Boolean(state.syncBusy) || Boolean(live && live.sync && live.sync.running);
+      const liveRows = live ? (live.plugins || []).length || (live.errors || []).length : 0;
+      const display = liveRows ? live : state.settled || live;
+      const running = Boolean(state.loading) || Boolean(live && live.running);
+      const retryingSources = Boolean(state.retryingSources) || Boolean(live && live.retryingSources);
+      const settings = state.settings || {};
+      const rows = ((display && display.plugins) || []).filter((row) => row && row.name);
+      const profileDir = text(display && display.runtime && display.runtime.profileDir);
       const upgradeAll = (live && live.upgradeAll) || null;
       const upgradeRunning = Boolean(state.upgradeBusy) || Boolean(upgradeAll && upgradeAll.running);
-      const accountSync = (live && live.accountSync) || null;
-      const accountRunning = Boolean(state.accountBusy) || Boolean(accountSync && accountSync.running);
-      const running =
-        Boolean(state.loading) ||
-        Boolean(state.retryingSources) ||
-        syncRunning ||
-        accountRunning ||
-        upgradeRunning ||
-        Boolean(live && (live.running || live.retryingSources));
-
-      // While the Host is mid-cycle, poll so rows fill in as they settle.
-      React.useEffect(() => {
-        if (!running) return undefined;
-        const timer = setInterval(() => {
-          void readStatus();
-        }, 1_500);
-        return () => clearInterval(timer);
-      }, [running]);
-
-      const errors = (display && display.errors) || [];
-      // Suppressed rows stay in the report so restoring them is instant, but they
-      // are not drawn and not counted while ignored.
-      const visibleErrors = errors.filter((row) => !row.ignored);
-      const errorRows = visibleErrors.filter((row) => text(row.severity) !== 'warning');
-      const warningRows = visibleErrors.filter((row) => text(row.severity) === 'warning');
-      const plugins = (display && display.plugins) || [];
-      const profileDir = text(display && display.runtime && display.runtime.profileDir);
-      // Only rows that can actually be installed count towards "upgrade all": a
-      // release the Host already refused is not an upgrade waiting to happen.
-      const upgradable = plugins.filter(
-        (row) =>
-          text(row.name) !== 'dsh-panel-updater' &&
-          text(row.note) !== 'incompatible-host' &&
-          text(row.to) &&
-          text(row.to) !== text(row.from),
-      );
-      const sources = (display && display.sources) || [];
-      const counts = { checked: 0, updated: 0, current: 0, unknown: 0 };
-      for (const row of plugins) {
-        counts.checked += 1;
-        const status = shownStatus(row);
-        if (status === 'updated') counts.updated += 1;
-        else if (status === 'current') counts.current += 1;
-        else if (status === 'unknown') counts.unknown += 1;
-      }
-
-      // Bulk selection: every row except the updater itself can be ticked, and the
-      // header checkbox reflects whether all of them are.
-      const selectedSet = new Set(state.selected ?? []);
-      const selectable = plugins
-        .filter((row) => text(row.category) !== 'self')
-        .map((row) => text(row.name));
-      const toggleSelect = (name, on) => {
-        const next = new Set(selectedSet);
-        if (on) next.add(name);
-        else next.delete(name);
-        commit({ selected: [...next] });
+      const accountBusy = Boolean(state.accountBusy);
+      const anyBusy = Boolean(state.actionBusy) || upgradeRunning || Boolean(state.accountBusy);
+      const statusText = (status) => {
+        const value = translate(`status.${status}`);
+        return value && value !== `status.${status}` ? value : ({ repaired: '已修复', updated: '已更新', available: '可更新', skipped: '跳过', unknown: '未核对', failed: '失败', current: '最新' }[status] || status);
       };
-      /** Uninstall one by one: the Host serialises package work, so this must await. */
-      const uninstallSelected = async () => {
-        const targets = selectable.filter((n) => selectedSet.has(n));
-        if (targets.length === 0) return;
-        commit({ actionBusy: 'uninstall-all' });
-        try {
-          for (const target of targets) {
-            try {
-              const body = await postJson(ACTION_URL, { name: target, action: 'uninstall' });
-              commit({ report: body.report, lastAction: body.action });
-            } catch (error) {
-              commit({ error: describe(error), errorSource: 'action' });
-              break;
-            }
-          }
-          commit({ selected: [] });
-        } finally {
-          commit({ actionBusy: null });
+      const noteText = (note) => {
+        if (!note) return '';
+        const value = translate(`note.${note}`);
+        return value && value !== `note.${note}` ? value : note;
+      };
+      const repairSuccess = (name) => {
+        const action = state.lastAction;
+        if (!action || action.action !== 'repair' || action.name !== name || action.ok === false) return false;
+        if (action.status === 'remounted') return true;
+        if (action.status !== 'repaired') return false;
+        return !(Array.isArray(action.rows) && action.rows.some((item) => item && item.error));
+      };
+      const viewAll = rows.map((row, index) => {
+        const name = text(row.name);
+        const category = text(row.category) || 'registry';
+        const merged = category === 'self' || category === 'git' ? 'local' : category;
+        const rawStatus = shownStatus(row);
+        const repaired = repairSuccess(name);
+        const status = repaired ? 'repaired' : rawStatus;
+        const failed = Number(row.runtime && row.runtime.failed) || 0;
+        const total = Number(row.runtime && row.runtime.total) || 0;
+        const from = text(row.from);
+        const to = text(row.to);
+        const hasNewer = Boolean(to) && to !== from && to !== '—';
+        const note = repaired ? '扩展已重新挂载' : text(row.note);
+        const canUpgrade = hasNewer && !['failed', 'skipped', 'updated', 'repaired'].includes(rawStatus) && !repaired;
+        const isSelf = name === 'dsh-panel-updater' || category === 'self';
+        const links = row.links || {};
+        const deps = row.deps || {};
+        const missing = Array.isArray(deps.missing) ? deps.missing : [];
+        const optionalMissing = Array.isArray(deps.optionalMissing) ? deps.optionalMissing : [];
+        const installable = Array.isArray(deps.installable) ? deps.installable : [];
+        const origin = merged === 'local' ? '本地' : merged === 'git' ? 'git' : 'npm';
+        const displayNote = noteText(note);
+        const blocked = text(row.note) === 'incompatible-host';
+        const needsAgent = canUpgrade || missing.length > 0 || failed > 0 || rawStatus === 'failed' || text(row.note) === 'alias-manual';
+        const filter = (rawStatus === 'failed' || failed > 0) && !repaired
+          ? 'problem'
+          : !repaired && (['skipped', 'unknown'].includes(rawStatus) || UNVERIFIED_NOTES.has(text(row.note)))
+            ? 'unknown'
+            : canUpgrade
+              ? 'upgrade'
+              : 'current';
+        return { row, index, name, category: merged, rawStatus, status, repaired, failed, total, from, to, hasNewer, note, displayNote, canUpgrade, isSelf, links, deps, missing, optionalMissing, installable, origin, blocked, needsAgent, filter };
+      });
+      const counts = { all: viewAll.length, upgrade: 0, problem: 0, unknown: 0, current: 0 };
+      for (const item of viewAll) counts[item.filter] += 1;
+      const filter = state.filter && ['all', 'upgrade', 'problem', 'unknown', 'current'].includes(state.filter) ? state.filter : 'all';
+      const CHIPS = [
+        ['all', '全部', ''],
+        ['upgrade', '可更新', 'accent'],
+        ['problem', '有问题', 'bad'],
+        ['unknown', '未核对', 'dim'],
+        ['current', '已是最新', 'good'],
+      ];
+      const filtered = viewAll.filter((item) => filter === 'all' || item.filter === filter);
+      // The default view is not report order: failed, upgradable and
+      // unverified rows come first so the list opens on what needs attention.
+      const sorted = [...filtered].sort(compareRows(state.sortMode || 'default'));
+      const pageSize = Number(state.pageSize) || 20;
+      const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
+      const page = Math.min(Math.max(1, Number(state.page) || 1), totalPages);
+      const pageRows = sorted.slice((page - 1) * pageSize, page * pageSize);
+      const GROUPS = [
+        { key: 'registry', title: '云端安装', note: '来自 npm 源' },
+        { key: 'local', title: '本地链接', note: '指向本机目录、项目与 Git 来源' },
+      ];
+      const grouped = GROUPS.map((group) => ({ ...group, items: pageRows.filter((item) => item.category === group.key) })).filter((group) => group.items.length > 0);
+      const selectedNames = Array.isArray(state.selected) ? state.selected : [];
+      const pickMode = Boolean(state.pickMode);
+      const selectableRows = pageRows.filter((item) => !item.isSelf);
+      const allVisibleSelected = selectableRows.length > 0 && selectableRows.every((item) => selectedNames.includes(item.name));
+      const toggleOpen = (name) => setOpenRows((previous) => {
+        const next = new Set(previous);
+        if (next.has(name)) next.delete(name);
+        else next.add(name);
+        return next;
+      });
+      const armKill = (name) => {
+        setConfirmKill(name);
+        setTimeout(() => setConfirmKill((current) => (current === name ? null : current)), 3800);
+      };
+      const uninstall = async (item) => {
+        if (!item || item.isSelf) return;
+        if (confirmKill !== item.name) {
+          armKill(item.name);
+          return;
+        }
+        setConfirmKill(null);
+        const outcome = await runAction(item.name, 'uninstall');
+        if (outcome && outcome.ok !== false) {
+          setOpenRows((previous) => {
+            if (!previous.has(item.name)) return previous;
+            const next = new Set(previous);
+            next.delete(item.name);
+            return next;
+          });
+          flash(`已移除 ${item.name}`, 'ok');
         }
       };
-
-      // Category groups, ordered by the selected sort mode.
-      const sortMode = SORT_MODES.includes(text(state.sortMode)) ? state.sortMode : 'default';
-      const groups = CATEGORY_ORDER.map((category) => ({
-        category,
-        rows: plugins
-          .filter((row) => (text(row.category) || 'registry') === category)
-          .sort(compareRows(sortMode)),
-      })).filter((group) => group.rows.length > 0);
-
-      // Paging runs over the flattened row list, then the page is regrouped, so a
-      // category header can continue across a page boundary without losing rows.
-      const pageSize = PAGE_SIZES.includes(Number(state.pageSize))
-        ? Number(state.pageSize)
-        : DEFAULT_PAGE_SIZE;
-      const totalRows = groups.reduce((sum, group) => sum + group.rows.length, 0);
-      const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
-      const currentPage = Math.min(Math.max(1, Number(state.page) || 1), totalPages);
-      const offset = (currentPage - 1) * pageSize;
-      let cursor = 0;
-      const pageGroups = groups
-        .map((group) => ({
-          ...group,
-          rows: group.rows.filter(() => {
-            const keep = cursor >= offset && cursor < offset + pageSize;
-            cursor += 1;
-            return keep;
-          }),
-        }))
-        .filter((group) => group.rows.length > 0);
-
-      const trigger = display && display.trigger ? `panel.triggers.${display.trigger}` : null;
-      const triggerLabel = trigger ? translate(trigger) : '';
-      const marketOff = Boolean(live && live.runtime && live.runtime.market === false);
-      const emptyText = running ? translate('panel.loadingList') : translate('panel.empty');
-      const settings = state.settings ?? (display && display.settings) ?? null;
-      const actionText = describeAction(state.lastAction, text(state.lastAction && state.lastAction.name));
-
-      const issueCard = (rows, tone) => {
-        if (rows.length === 0) return null;
-        const warning = tone === 'warning';
-        return h(
-          'div',
-          {
-            className: `dshu-card ${warning ? 'dshu-warn' : 'dshu-errors'}`,
-            role: warning ? 'status' : 'alert',
-          },
-          h(
-            'div',
-            { className: 'dshu-card-head' },
-            translate(warning ? 'panel.warnings' : 'panel.errors', { n: rows.length }),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dshu-btn dshu-btn-sm',
-                disabled: state.retryingSources || running,
-                title: translate('panel.ignoreAllHint'),
-                onClick: () => {
-                  void runAck('ignore-all');
-                },
-              },
-              translate('panel.ignoreAll'),
-            ),
-          ),
-          rows.map((row, index) => {
-            const detail = plainDiagnostic(row && row.detail);
-            const truncated = detail.startsWith('…');
-            const busy = state.retryingSources || running;
-            return h(
-              'div',
-              { className: 'dshu-error', key: `${text(row.stage)}-${text(row.target)}-${index}` },
-              h('span', {
-                className: `dshu-error-mark${warning ? ' dshu-error-mark-warn' : ''}`,
-                'aria-hidden': true,
-              }),
-              h(
-                'div',
-                { className: 'dshu-error-body' },
-                h(
-                  'div',
-                  { className: 'dshu-error-line' },
-                  h(
-                    'span',
-                    { className: `dshu-error-stage${warning ? ' dshu-error-stage-warn' : ''}` },
-                    translate(`stage.${text(row.stage)}`) || text(row.stage),
-                  ),
-                  row.target ? h('span', { className: 'dshu-error-target' }, text(row.target)) : null,
-                ),
-                h('div', { className: 'dshu-error-message' }, text(row.message)),
-                row.hint ? h('div', { className: 'dshu-error-hint' }, text(row.hint)) : null,
-                detail
-                  ? h(
-                      'details',
-                      { className: 'dshu-detail' },
-                      h('summary', null, translate('panel.detail', { n: detail.length })),
-                      h('pre', { className: 'dshu-error-detail' }, detail),
-                      truncated
-                        ? h(
-                            'div',
-                            { className: 'dshu-detail-note' },
-                            translate('panel.detailTail', { n: detail.length }),
-                          )
-                        : null,
-                    )
-                  : null,
-              ),
-              h(
-                'div',
-                { className: 'dshu-error-side' },
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: `dshu-btn dshu-btn-sm ${warning ? 'dshu-btn-warn' : 'dshu-btn-primary'}`,
-                    disabled: busy,
-                    onClick: () => {
-                      if (warning) void runSourceRetry();
-                      else void runCheck();
-                    },
-                  },
-                  state.retryingSources
-                    ? translate('panel.retrying')
-                    : warning
-                      ? translate('panel.retrySource')
-                      : translate('panel.retry'),
-                ),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dshu-btn dshu-btn-sm',
-                    disabled: busy,
-                    title: translate('panel.ignoreHint'),
-                    onClick: () => {
-                      const key = text(row.key) || `${text(row.stage)}:${text(row.target)}`;
-                      void runAck('ignore', key);
-                    },
-                  },
-                  translate('panel.ignore'),
-                ),
-              ),
-            );
-          }),
-        );
+      const uninstallSelected = async () => {
+        if (selectedNames.length === 0 || state.actionBusy) return;
+        if (confirmKill !== '__batch__') {
+          armKill('__batch__');
+          return;
+        }
+        setConfirmKill(null);
+        let done = 0;
+        for (const name of [...selectedNames]) {
+          const item = viewAll.find((candidate) => candidate.name === name);
+          if (!item || item.isSelf) continue;
+          const outcome = await runAction(name, 'uninstall');
+          if (outcome && outcome.ok !== false) done += 1;
+        }
+        commit({ pickMode: false, selected: [] });
+        flash(done > 0 ? `已卸载 ${done} 个插件` : '没有插件被卸载', done > 0 ? 'ok' : 'bad');
+      };
+      const openSheet = (next) => {
+        setSheet(next);
+        if (next === 'sources') void readStatus();
+        if (next === 'settings') void refreshAccount();
       };
 
-      /**
-       * Sync code: one pasteable string that carries the plugin list, plus the
-       * picker for a code pasted on this device. No account, drive, or file.
-       */
-      const renderCode = () => {
-        const busy = state.codeBusy || running;
-        const codePreview = state.preview && state.preview.source === 'code' ? state.preview : null;
-        const items = codePreview && Array.isArray(codePreview.items) ? codePreview.items : [];
-        const chosen = new Set(state.selected);
-        return h(
-          React.Fragment,
-          null,
-          h(
-            'div',
-            { className: 'dshu-code' },
-            h('div', { className: 'dshu-account-line' }, translate('code.hint')),
-            h(
-              'div',
-              { className: 'dshu-code-row' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dshu-btn dshu-btn-upgrade dshu-btn-sm',
-                  disabled: busy,
-                  onClick: () => {
-                    void generateSyncCode();
-                  },
-                },
-                state.codeBusy ? translate('code.busy') : translate('code.generate'),
-              ),
-              state.syncCode
-                ? h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'dshu-btn dshu-btn-success dshu-btn-sm',
-                      onClick: () => {
-                        void copySyncCode();
-                      },
-                    },
-                    translate('code.copy'),
-                  )
-                : null,
-              state.syncCode
-                ? h('span', { className: 'dshu-code-meta' }, `${state.syncCode.length} 字符`)
-                : null,
-              // Import lives on the same row as generate: the paste box only
-              // appears once the user actually asks to import something.
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: `dshu-btn dshu-btn-sm${state.showImport ? ' dshu-btn-on' : ''}`,
-                  disabled: busy,
-                  onClick: () => commit({ showImport: !state.showImport }),
-                },
-                state.showImport ? translate('code.importClose') : translate('code.import'),
-              ),
-            ),
-            state.syncCode
-              ? h(
-                  'div',
-                  { className: 'dshu-account-line' },
-                  state.codeCopied
-                    ? translate('code.copiedHint')
-                    : translate('code.copyFailed'),
-                )
-              : null,
-            // Only when the browser refused the clipboard: the code still has to
-            // be readable somewhere, so the box comes back just for that case.
-            state.syncCode && !state.codeCopied
-              ? h('textarea', {
-                  className: 'dshu-code-area',
-                  readOnly: true,
-                  value: state.syncCode,
-                  onFocus: (event) => event.target.select(),
-                })
-              : null,
-            state.showImport
-              ? h(
-                  React.Fragment,
-                  null,
-                  h('textarea', {
-                    className: 'dshu-code-area',
-                    placeholder: translate('code.placeholder'),
-                    value: state.codeInput,
-                    onChange: (event) => commit({ codeInput: event.target.value }),
-                  }),
-                  h(
-                    'div',
-                    { className: 'dshu-code-row' },
-                    h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'dshu-btn dshu-btn-upgrade dshu-btn-sm',
-                        disabled: busy || !state.codeInput.trim(),
-                        onClick: () => {
-                          void importSyncCode();
-                        },
-                      },
-                      translate('code.importConfirm'),
-                    ),
-                    h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'dshu-btn dshu-btn-sm',
-                        disabled: busy,
-                        onClick: () => commit({ showImport: false, codeInput: '' }),
-                      },
-                      translate('account.cancel'),
-                    ),
-                  ),
-                )
-              : null,
-            state.accountError
-              ? h('div', { className: 'dshu-note-warn' }, state.accountError)
-              : null,
-          ),
-          codePreview
-            ? h(
-                'div',
-                null,
-                h(
-                  'div',
-                  { className: 'dshu-picker-head' },
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'dshu-btn dshu-btn-sm',
-                      disabled: state.previewDismissed || state.accountBusy,
-                      onClick: () => selectAllPreview(true),
-                    },
-                    translate('account.selectAll'),
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'dshu-btn dshu-btn-sm',
-                      disabled: state.previewDismissed || state.accountBusy,
-                      onClick: () => selectAllPreview(false),
-                    },
-                    translate('account.clearAll'),
-                  ),
-                  h('span', null, translate('account.selected', { n: state.selected.length })),
-                  state.previewDismissed
-                    ? h('span', { className: 'dshu-pick-bad' }, translate('account.dismissed'))
-                    : null,
-                ),
-                h(
-                  'div',
-                  { className: 'dshu-picker' },
-                  sortPickerItems(items).map((item) => {
-                    const checked = chosen.has(item.name);
-                    const verdict = pickerState(item);
-                    const kind = item.kind || specKind(item.spec);
-                    return h(
-                      'div',
-                      { className: 'dshu-pick', key: text(item.name) },
-                      h(
-                        'label',
-                        { className: 'dshu-pick-main' },
-                        h('input', {
-                          type: 'checkbox',
-                          checked,
-                          disabled:
-                            state.previewDismissed || !item.compatible || item.installed || !item.portable,
-                          onChange: () => toggleSelected(item.name),
-                        }),
-                        h(
-                          'span',
-                          { className: 'dshu-pick-name', title: text(item.displaySpec || item.spec) },
-                          text(item.name),
-                        ),
-                        h('span', { className: 'dshu-pick-version' }, text(item.version) || '—'),
-                      ),
-                      h(
-                        'span',
-                        { className: `dshu-pick-state ${verdict.tone}` },
-                        item.compatible
-                          ? verdict.label
-                          : `${verdict.label} · ${text(item.compatReason)}`,
-                      ),
-                      kind !== 'registry' || (item.displaySpec && item.displaySpec !== item.spec)
-                        ? h(
-                            'span',
-                            {
-                              className: 'dshu-pick-source',
-                              title: text(item.displaySpec || item.spec),
-                            },
-                            shorten(item.displaySpec || item.spec),
-                          )
-                        : null,
-                      kind !== 'registry'
-                        ? h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'dshu-btn dshu-btn-sm',
-                              title: translate('pick.agentHint'),
-                              onClick: () => {
-                                const prompt = buildInstallPrompt(item, profileDir);
-                                const copy = navigator.clipboard && navigator.clipboard.writeText
-                                  ? navigator.clipboard.writeText(prompt)
-                                  : Promise.reject(new Error('no clipboard'));
-                                Promise.resolve(copy).catch(() => {});
-                              },
-                            },
-                            translate('pick.agent'),
-                          )
-                        : null,
-                    );
-                  }),
-                ),
-                h(
-                  'div',
-                  { className: 'dshu-picker-actions' },
-                  state.previewDismissed
-                    ? h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dshu-btn dshu-btn-upgrade',
-                          onClick: () => {
-                            void importSyncCode();
-                          },
-                        },
-                        translate('account.reopen'),
-                      )
-                    : h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dshu-btn',
-                          // Cancel closes the picker entirely: the card must collapse
-                          // back to its normal size instead of staying expanded.
-                          onClick: () =>
-                            commit({
-                              preview: null,
-                              previewDismissed: false,
-                              selected: [],
-                              codeDoc: null,
-                              accountError: null,
-                            }),
-                        },
-                        translate('account.cancel'),
-                      ),
-                  state.previewDismissed
-                    ? null
-                    : h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dshu-btn dshu-btn-upgrade',
-                          disabled: state.accountBusy || state.selected.length === 0,
-                          onClick: () => {
-                            void applySelected();
-                          },
-                        },
-                        translate('account.confirm', { n: state.selected.length }),
-                      ),
-                ),
-              )
-            : null,
-        );
+      const renderSwitch = (on, onClick, disabled) => h(
+        'button',
+        { type: 'button', role: 'switch', 'aria-checked': Boolean(on), className: `dsu-switch${on ? ' on' : ''}`, onClick, disabled: Boolean(disabled) },
+        h('span', { className: 'knob' }),
+      );
+
+      const allPicked = (items, selectable) => {
+        const possible = items.filter(selectable).map((item) => text(item.name));
+        return possible.length > 0 && possible.every((name) => selectedNames.includes(name));
       };
 
-      /**
-       * Account sync: this is not a cloud service. DSH stores no configuration
-       * server-side, so the snapshot lives in the DSH home directory; the card
-       * says so, and a synced folder (OneDrive & co.) is what makes devices share
-       * it. The picker is what protects a phone from desktop-only plugins.
-       */
-      const renderAccount = () => {
-        const info = state.account;
+      const renderPicker = () => {
         const preview = state.preview;
-        const items = (preview && preview.items) || [];
-        const chosen = new Set(state.selected);
-        const deviceLabel = translate(`account.device.${DEVICE}`);
-        const syncItems = (accountSync && accountSync.items) || [];
-        const accountLine = !info || !info.account || !info.account.available
+        if (!preview || !Array.isArray(preview.items) || preview.items.length === 0) return null;
+        if (state.previewDismissed) {
+          return h('p', { className: 'dsu-msg dim', style: { marginTop: '10px' } },
+            '已收起上次的同步预览。 ',
+            h('button', { type: 'button', className: 'dsu-act', onClick: () => commit({ previewDismissed: false }) }, '重新查看'));
+        }
+        const items = sortPickerItems([...preview.items]);
+        const selectable = (item) => item.compatible !== false && !item.local && item.portable !== false;
+        return h('div', { className: 'dsu-picker' },
+          h('div', { className: 'dsu-pk-head' },
+            h('b', null, preview.source === 'code' ? '从同步码导入' : '从账号快照选择'),
+            h('span', null, `已选 ${selectedNames.length} / ${items.filter(selectable).length} 个可安装`)),
+          h('div', { className: 'dsu-pk-list' }, items.map((item) => {
+            const name = text(item.name);
+            const canPick = selectable(item) && !accountBusy;
+            const checked = selectedNames.includes(name);
+            const st = pickerState(item);
+            return h('label', { key: name, className: `dsu-pk${checked ? ' on' : ''}${!selectable(item) ? ' off' : ''}` },
+              h('input', { type: 'checkbox', checked, disabled: !canPick, onChange: () => toggleSelected(name) }),
+              h('span', { className: 'dsu-pk-main' },
+                h('span', { className: 'dsu-pk-name' }, name, h('small', null, ` v${text(item.version) || '—'}`)),
+                h('span', { className: 'dsu-pk-spec' }, shorten(text(item.displaySpec || item.spec) || '无可用安装规格', 52))),
+              h('span', { className: `dsu-pk-state ${st.tone || ''}` }, st.label));
+          })),
+          h('div', { className: 'dsu-pk-foot' },
+            h('button', { type: 'button', className: 'dsu-act', disabled: accountBusy, onClick: () => selectAllPreview(!allPicked(items, selectable)) }, allPicked(items, selectable) ? '取消全选' : '全选可安装'),
+            state.accountError ? h('span', { className: 'dsu-msg bad' }, state.accountError) : h('span', { className: 'dsu-msg dim' }, '已安装、不可移植和不兼容的插件会保留原样'),
+            h('span', { className: 'dsu-pk-grow' }),
+            h('button', { type: 'button', className: 'dsu-act', disabled: accountBusy, onClick: () => commit({ previewDismissed: true, accountError: null }) }, '取消'),
+            h('button', { type: 'button', className: 'dsu-btn accent', disabled: accountBusy || selectedNames.length === 0, onClick: async () => {
+              const count = selectedNames.length;
+              const ok = await applySelected();
+              if (ok) flash(`已安装并应用 ${count} 个插件`, 'ok');
+            } }, accountBusy ? '正在安装…' : `安装所选 (${selectedNames.length})`)),
+        );
+      };
+
+      const renderSettings = () => {
+        const saving = Boolean(state.settingsSaving);
+        const autoCheck = settings.autoCheck !== false;
+        const codeTab = syncTab === 'code';
+        const info = state.account || null;
+        const acct = (info && info.account) || null;
+        const snapshot = info && info.snapshot;
+        const accountLine = !acct || !acct.available
           ? translate('account.unavailable')
-          : info.account.signedIn
-            ? translate('account.signedIn', {
-                id: text(info.account.userId) || text(info.account.deviceId) || '—',
-              })
+          : acct.signedIn
+            ? translate('account.signedIn', { id: text(acct.userId) || text(acct.deviceId) || '—', device: translate(`account.device.${DEVICE}`) })
             : translate('account.signedOut');
-
-        return h(
-          React.Fragment,
-          null,
-          h(
-            'div',
-            { className: 'dshu-account' },
-            h('div', { className: 'dshu-account-line' }, accountLine),
-            h(
-              'div',
-              { className: 'dshu-account-line' },
-              translate('account.device', { device: deviceLabel }),
-            ),
-            h(
-              'div',
-              { className: 'dshu-account-line' },
-              info && info.snapshot && info.snapshot.exists
-                ? translate('account.snapshot', {
-                    time: formatClock(info.snapshot.savedAt),
-                    n: info.snapshot.count,
-                  })
-                : translate('account.noSnapshot'),
-            ),
-            info && info.root
-              ? h(
-                  'div',
-                  { className: 'dshu-source-url' },
-                  translate('account.path', { path: text(info.root) }),
-                )
-              : null,
-            info && info.syncedFolder
-              ? h(
-                  'div',
-                  { className: 'dshu-account-line dshu-pick-good' },
-                  translate('account.syncedBy', { name: text(info.syncedFolder) }),
-                )
-              : info
-                ? h(
-                    'div',
-                    { className: 'dshu-account-line dshu-pick-bad' },
-                    translate('account.notSynced'),
-                  )
-                : null,
-            h('div', { className: 'dshu-account-line' }, translate('account.noCloud')),
-            h(
-              'div',
-              { className: 'dshu-sync-actions' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dshu-btn dshu-btn-success dshu-btn-sm',
-                  disabled: state.accountBusy || accountRunning,
-                  onClick: () => {
-                    void saveAccount();
-                  },
-                },
-                translate('account.save'),
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dshu-btn dshu-btn-upgrade dshu-btn-sm',
-                  disabled: state.accountBusy || accountRunning,
-                  onClick: () => {
-                    void openAccountPreview();
-                  },
-                },
-                translate('account.pull'),
-              ),
-              state.savedInfo
-                ? h(
-                    'span',
-                    { className: 'dshu-account-line dshu-pick-good' },
-                    translate('account.saved', { n: state.savedInfo.count }),
-                  )
-                : null,
-            ),
-            state.accountError
-              ? h(
-                  'div',
-                  { className: 'dshu-note-warn' },
-                  translate('account.loadFailed', { reason: state.accountError }),
-                )
-              : null,
-            accountSync && accountSync.running
-              ? h(
-                  'div',
-                  { className: 'dshu-account-line' },
-                  translate('account.installing', {
-                    done: syncItems.length,
-                    total: accountSync.total ?? syncItems.length,
-                  }),
-                )
-              : null,
-            accountSync && !accountSync.running && syncItems.length > 0
-              ? h(
-                  'div',
-                  null,
-                  h('div', { className: 'dshu-account-line' }, translate('account.result')),
-                  h(
-                    'ul',
-                    { className: 'dshu-sync-list' },
-                    syncItems.map((item, index) =>
-                      h(
-                        'li',
-                        { key: `${text(item.name)}-${index}` },
-                        h(
-                          'span',
-                          {
-                            className:
-                              item.status === 'failed'
-                                ? 'dshu-sync-bad'
-                                : item.status === 'installed'
-                                  ? 'dshu-sync-ok'
-                                  : 'dshu-sync-dim',
-                          },
-                          translate(`sync.${text(item.status)}`) || text(item.status),
-                        ),
-                        h('span', null, text(item.name)),
-                        item.reason
-                          ? h('span', { className: 'dshu-sync-dim' }, text(item.reason).slice(0, 140))
-                          : null,
-                      ),
-                    ),
-                  ),
-                )
-              : null,
-            accountSync && accountSync.error
-              ? h(
-                  'div',
-                  { className: 'dshu-note-warn' },
-                  translate('account.applyFailed', { reason: accountSync.error }),
-                )
-              : null,
-          ),
-          preview && preview.source !== 'code'
-            ? h(
-                'div',
-                null,
-                h(
-                  'div',
-                  { className: 'dshu-picker-head' },
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'dshu-btn dshu-btn-sm',
-                      disabled: state.previewDismissed || accountRunning,
-                      onClick: () => selectAllPreview(true),
-                    },
-                    translate('account.selectAll'),
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'dshu-btn dshu-btn-sm',
-                      disabled: state.previewDismissed || accountRunning,
-                      onClick: () => selectAllPreview(false),
-                    },
-                    translate('account.clearAll'),
-                  ),
-                  h('span', null, translate('account.selected', { n: state.selected.length })),
-                  state.previewDismissed
-                    ? h('span', { className: 'dshu-pick-bad' }, translate('account.dismissed'))
+        return h(React.Fragment, null,
+          h('div', { className: 'dsu-sheet-head' },
+            h('div', null,
+              h('h2', { className: 'dsu-sheet-title' }, '同步与自检'),
+              h('p', { className: 'dsu-sheet-sub' }, '按你的习惯决定什么时候检查、什么时候安装，以及怎样把插件带到另一台设备。')),
+            h('button', { type: 'button', className: 'dsu-x', 'aria-label': '关闭', onClick: () => setSheet(null) }, h(DsuIcon, { name: 'close', size: 15 }))),
+          h('div', { className: 'dsu-sec first' },
+            h('div', { className: 'dsu-sec-head' },
+              h('span', { className: 'dsu-sec-title' }, '后台自检'),
+              h('span', { className: `dsu-saved${saving ? ' saving' : ''}` }, saving ? '保存中…' : h(React.Fragment, null, h(DsuIcon, { name: 'check', size: 11 }), '已保存'))),
+            h('div', { className: 'dsu-panel' },
+              h('div', { className: 'dsu-set' },
+                h('div', { className: 'dsu-set-main' }, h('div', { className: 'dsu-set-label' }, '按间隔自动检查'), h('div', { className: 'dsu-set-desc' }, '按固定间隔在后台检查，不需要打开面板。')),
+                renderSwitch(autoCheck, () => void updateSettings({ autoCheck: !autoCheck }), saving)),
+              h('div', { className: `dsu-interval${autoCheck ? '' : ' off'}` },
+                h('div', { className: 'dsu-set-main' }, h('div', { className: 'dsu-set-label' }, '检查间隔'), h('div', { className: 'dsu-set-desc' }, '后台自检的频率。')),
+                h('select', { className: 'dsu-select', value: Number(settings.intervalMinutes) || 120, disabled: !autoCheck || saving, 'aria-label': '检查间隔', onChange: (event) => void updateSettings({ intervalMinutes: Number(event.target.value) }) },
+                  INTERVAL_CHOICES.map((minutes) => h('option', { key: minutes, value: minutes }, minutes < 60 ? `${minutes} 分钟` : `${minutes / 60} 小时`)))),
+              h('div', { className: 'dsu-set' },
+                h('div', { className: 'dsu-set-main' }, h('div', { className: 'dsu-set-label' }, '启动时检查一次'), h('div', { className: 'dsu-set-desc' }, 'DSH 启动后在后台核对一轮，不打扰当前页面。')),
+                renderSwitch(settings.checkOnStartup !== false, () => void updateSettings({ checkOnStartup: !(settings.checkOnStartup !== false) }), saving)),
+              h('div', { className: 'dsu-set' },
+                h('div', { className: 'dsu-set-main' }, h('div', { className: 'dsu-set-label' }, '发现新版本自动安装'), h('div', { className: 'dsu-set-desc' }, '只自动升级可升级的已安装插件；更新器不会改动自身。')),
+                renderSwitch(settings.autoUpdate !== false, () => void updateSettings({ autoUpdate: !(settings.autoUpdate !== false) }), saving))),
+            h('p', { className: 'dsu-set-note' }, '关闭「按间隔自动检查」后，只有打开面板或手动点击「立即检查」时才检查。每项更改都会即时保存；之后的检查会按新设定重新排期。')),
+          h('div', { className: 'dsu-sec' },
+            h('div', { className: 'dsu-sec-head' },
+              h('span', { className: 'dsu-sec-title' }, '同步到其他设备'),
+              h('div', { className: 'dsu-tabs' },
+                h('button', { type: 'button', className: `dsu-tab${codeTab ? ' on' : ''}`, onClick: () => { setSyncTab('code'); commit({ accountError: null }); } }, '同步码'),
+                h('button', { type: 'button', className: `dsu-tab${codeTab ? '' : ' on'}`, onClick: () => { setSyncTab('account'); void refreshAccount(); } }, '账号快照'))),
+            codeTab
+              ? h(React.Fragment, null,
+                  h('p', { className: 'dsu-codehint' }, '生成一段同步码，自动复制到剪贴板，粘贴到另一台设备即可导入。不需要账号、网盘或文件。'),
+                  h('div', { className: 'dsu-syncbtns' },
+                    h('button', { type: 'button', className: 'dsu-btn accent', disabled: state.codeBusy || Boolean(state.syncBusy), onClick: async () => {
+                      await generateSyncCode();
+                      setCopiedTag('');
+                    } }, state.codeBusy ? '生成中…' : state.syncCode ? '重新生成并复制' : '生成同步码'),
+                    h('button', { type: 'button', className: 'dsu-btn soft', disabled: state.codeBusy, onClick: () => commit({ showImport: !state.showImport, accountError: null }) }, state.showImport ? '收起导入' : '导入同步码')),
+                  state.syncCode
+                    ? h('div', { className: 'dsu-codebox' },
+                        h('div', { className: 'dsu-codehead' },
+                          h('span', { className: 'dsu-codeok' }, h(DsuIcon, { name: state.codeCopied ? 'check' : 'copy', size: 12 }), state.codeCopied ? '已自动复制到剪贴板' : '同步码已生成，尚未复制'),
+                          h('span', { className: 'dsu-codemet' }, `DSHU1 · ${state.syncCode.length} 字符`)),
+                        h('div', { className: 'dsu-codemask', 'aria-hidden': 'true' }, 'DSHU1-', '•'.repeat(20), '••••'),
+                        h('div', { className: 'dsu-codestr' },
+                          h('button', { type: 'button', className: 'dsu-act', onClick: async () => {
+                            const ok = await copySyncCode();
+                            if (ok) {
+                              setCopiedTag('sync-recopy');
+                              setTimeout(() => setCopiedTag((current) => (current === 'sync-recopy' ? '' : current)), 2600);
+                            }
+                          } }, copiedTag === 'sync-recopy' ? '已再次复制' : state.codeCopied ? '再次复制' : '复制同步码'),
+                          h('span', { className: 'dsu-msg dim' }, '完整内容只在剪贴板里，不在界面上铺开。')))
                     : null,
-                ),
-                h(
-                  'div',
-                  { className: 'dshu-picker' },
-                  sortPickerItems(items).map((item) => {
-                    const checked = chosen.has(item.name);
-                    const verdict = pickerState(item);
-                    const kind = item.kind || specKind(item.spec);
-                    return h(
-                      'div',
-                      { className: 'dshu-pick', key: text(item.name) },
-                      h(
-                        'label',
-                        { className: 'dshu-pick-main' },
-                        h('input', {
-                          type: 'checkbox',
-                          checked,
-                          disabled:
-                            state.previewDismissed || !item.compatible || item.installed || !item.portable,
-                          onChange: () => toggleSelected(item.name),
-                        }),
-                        h(
-                          'span',
-                          { className: 'dshu-pick-name', title: text(item.displaySpec || item.spec) },
-                          text(item.name),
-                        ),
-                        h('span', { className: 'dshu-pick-version' }, text(item.version) || '—'),
-                      ),
-                      h(
-                        'span',
-                        { className: `dshu-pick-state ${verdict.tone}` },
-                        item.compatible
-                          ? verdict.label
-                          : `${verdict.label} · ${text(item.compatReason)}`,
-                      ),
-                      kind !== 'registry' || (item.displaySpec && item.displaySpec !== item.spec)
-                        ? h(
-                            'span',
-                            {
-                              className: 'dshu-pick-source',
-                              title: text(item.displaySpec || item.spec),
-                            },
-                            shorten(item.displaySpec || item.spec),
-                          )
-                        : null,
-                      kind !== 'registry'
-                        ? h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'dshu-btn dshu-btn-sm',
-                              title: translate('pick.agentHint'),
-                              onClick: () => {
-                                const prompt = buildInstallPrompt(item, profileDir);
-                                const copy = navigator.clipboard && navigator.clipboard.writeText
-                                  ? navigator.clipboard.writeText(prompt)
-                                  : Promise.reject(new Error('no clipboard'));
-                                Promise.resolve(copy).catch(() => {});
-                              },
-                            },
-                            translate('pick.agent'),
-                          )
-                        : null,
-                    );
-                  }),
-                ),
-                h(
-                  'div',
-                  { className: 'dshu-picker-actions' },
-                  state.previewDismissed
-                    ? h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dshu-btn dshu-btn-upgrade',
-                          onClick: () => {
-                            void openAccountPreview();
-                          },
-                        },
-                        translate('account.reopen'),
-                      )
-                    : h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dshu-btn',
-                          // Cancel closes the picker entirely: the card must collapse
-                          // back to its normal size instead of staying expanded.
-                          onClick: () =>
-                            commit({
-                              preview: null,
-                              previewDismissed: false,
-                              selected: [],
-                              codeDoc: null,
-                              accountError: null,
-                            }),
-                        },
-                        translate('account.cancel'),
-                      ),
-                  state.previewDismissed
-                    ? null
-                    : h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dshu-btn dshu-btn-upgrade',
-                          disabled: state.accountBusy || accountRunning || state.selected.length === 0,
-                          onClick: () => {
-                            void applySelected();
-                          },
-                        },
-                        translate('account.confirm', { n: state.selected.length }),
-                      ),
-                ),
-              )
+                  state.showImport
+                    ? h('div', { className: 'dsu-import' },
+                        h('textarea', { rows: 3, value: state.codeInput || '', placeholder: '在这一台设备粘贴同步码（DSHU1-…）', 'aria-label': '同步码', onChange: (event) => commit({ codeInput: event.target.value }) }),
+                        h('div', { className: 'dsu-import-foot' },
+                          h('span', { className: `dsu-msg ${state.accountError ? 'bad' : 'dim'}` }, state.accountError || '先解析并预览，确认只会安装缺少的插件。'),
+                          h('span', null,
+                            h('button', { type: 'button', className: 'dsu-btn soft', onClick: () => commit({ showImport: false, accountError: null }) }, '取消'),
+                            ' ',
+                            h('button', { type: 'button', className: 'dsu-btn accent', disabled: state.codeBusy || !text(state.codeInput).trim(), onClick: async () => { await importSyncCode(); } }, state.codeBusy ? '解析中…' : '解析并预览'))))
+                    : state.accountError && !state.showImport ? h('p', { className: 'dsu-msg bad', style: { marginTop: '9px' } }, state.accountError) : null,
+                  state.preview && state.preview.source === 'code' ? renderPicker() : null)
+              : h(React.Fragment, null,
+                  h('div', { className: 'dsu-account' },
+                    h('dl', { className: 'dsu-acc-row' }, h('dt', null, '账号'), h('dd', { className: acct && acct.available ? 'ok' : 'dim' }, accountLine)),
+                    h('dl', { className: 'dsu-acc-row' }, h('dt', null, '快照'), h('dd', null, snapshot && snapshot.exists ? translate('account.snapshot', { time: formatClock(snapshot.savedAt), n: snapshot.count }) : translate('account.noSnapshot'))),
+                    h('dl', { className: 'dsu-acc-row' }, h('dt', null, '存放位置'), h('dd', null, info && info.root ? text(info.root) : '—')),
+                    h('dl', { className: 'dsu-acc-row' }, h('dt', null, '同步盘'), h('dd', { className: info && info.syncedFolder ? 'ok' : 'warn' }, info && info.syncedFolder ? translate('account.syncedBy', { name: text(info.syncedFolder) }) : translate('account.notSynced'))),
+                    h('div', { className: 'dsu-msg dim' }, translate('account.noCloud'))),
+                  state.savedInfo ? h('p', { className: 'dsu-msg ok', style: { marginTop: '8px' } }, translate('account.saved', { n: state.savedInfo.count })) : null,
+                  state.accountError && !state.preview ? h('p', { className: 'dsu-msg bad', style: { marginTop: '8px' } }, state.accountError) : null,
+                  h('div', { className: 'dsu-acc-actions' },
+                    h('button', { type: 'button', className: 'dsu-btn accent', disabled: accountBusy, onClick: () => void saveAccount() }, accountBusy ? '正在处理…' : translate('account.save')),
+                    h('button', { type: 'button', className: 'dsu-btn soft', disabled: accountBusy, onClick: () => void openAccountPreview() }, translate('account.pull'))),
+                  renderPicker())));
+      };
+
+      const renderSources = () => {
+        const sourceRows = (display && display.sources) || [];
+        const same = (a, b) => text(a).replace(/\/+$/, '').toLowerCase() === text(b).replace(/\/+$/, '').toLowerCase();
+        const addSources = async (urls, label) => {
+          const result = await runSourceManage('add', { urls });
+          if (result) {
+            flash(`${label}：已加入 ${(result.added || []).length} 个源`, 'ok');
+            setTimeout(() => void readStatus(), 900);
+          }
+        };
+        const missingPresets = DSU_PRESETS.filter((preset) => !sourceRows.some((row) => row && same(row.url, preset.url)));
+        return h(React.Fragment, null,
+          h('div', { className: 'dsu-sheet-head' },
+            h('div', null,
+              h('h2', { className: 'dsu-sheet-title' }, '插件源管理'),
+              h('p', { className: 'dsu-sheet-sub' }, '这些索引供插件列表核对版本、查找兼容资产。一个源超时不会阻塞其它源。')),
+            h('button', { type: 'button', className: 'dsu-x', 'aria-label': '关闭', onClick: () => setSheet(null) }, h(DsuIcon, { name: 'close', size: 15 }))),
+          h('div', { className: 'dsu-sec first' },
+            h('div', { className: 'dsu-sec-head' },
+              h('span', { className: 'dsu-sec-title' }, `已配置的源 (${sourceRows.length})`),
+              h('button', { type: 'button', className: 'dsu-act', disabled: retryingSources, onClick: () => void runSourceRetry() }, retryingSources ? '正在重读…' : '重试全部')),
+            retryingSources && sourceRows.length === 0 ? h('p', { className: 'dsu-msg dim' }, '正在读取插件源，索引较大时可能需要几秒…') : null,
+            sourceRows.length > 0
+              ? h('div', { className: 'dsu-src-list' }, sourceRows.map((row) => {
+                  const url = text(row.url);
+                  const title = localized(row.title) || text(row.title) || url;
+                  const ok = row.reachable !== false && !row.error;
+                  const removing = confirmSource === url;
+                  const copied = sourceCopied === url;
+                  return h('div', { key: url, className: 'dsu-src' },
+                    h('div', { className: 'dsu-src-top' },
+                      h('span', { className: `dsu-dot ${ok ? 'good' : 'bad'}` }),
+                      h('span', { className: 'dsu-src-name', title }, title)),
+                    h('div', { className: 'dsu-src-meta' },
+                      h('span', null, ok ? `可读取 · ${Number(row.entries) || 0} 个插件` : '读取失败'),
+                      row.stale ? h('span', null, '沿用上次缓存') : null,
+                      row.fetchedAt ? h('span', null, `读取于 ${formatClock(row.fetchedAt)}`) : null),
+                    h('div', { className: 'dsu-src-url', title: url }, url),
+                    row.error ? h('div', { className: 'dsu-msg bad', style: { marginTop: '5px' } }, text(row.error)) : null,
+                    h('div', { className: 'dsu-src-tools' },
+                      !ok ? h('button', { type: 'button', className: 'dsu-act', disabled: retryingSources, onClick: () => runSourceRetry().then(() => { flash('已请求重新读取插件源', 'ok'); setTimeout(() => void readStatus(), 1600); }) }, '重试读取') : null,
+                      !ok ? h('button', { type: 'button', className: 'dsu-act', onClick: () => copyText(buildSourcePrompt(row), `source:${url}`, '已复制诊断信息，可交给 DeepSeek 处理') }, copied ? '已复制诊断' : '复制诊断') : null,
+                      h('button', { type: 'button', className: 'dsu-act warn', disabled: state.sourceBusy, onClick: async () => {
+                        if (!removing) { setConfirmSource(url); setTimeout(() => setConfirmSource((current) => (current === url ? '' : current)), 3800); return; }
+                        setConfirmSource('');
+                        const result = await runSourceManage('remove', { url });
+                        if (result) { flash(`已移除 ${title}`, 'ok'); setTimeout(() => void readStatus(), 900); }
+                      } }, state.sourceBusy ? '处理中…' : removing ? '再点一次确认移除' : '移除')));
+                }))
+              : null,
+            state.sourceError ? h('p', { className: 'dsu-msg bad dsu-src-error' }, state.sourceError) : null),
+          h('div', { className: 'dsu-sec' },
+            h('div', { className: 'dsu-sec-title' }, '添加自定义源'),
+            h('label', { className: 'dsu-addlabel', htmlFor: 'dsu-source-input' }, '索引地址、GitHub 仓库或 owner/repo', h('small', null, '支持一次粘贴多个')),
+            h('textarea', { id: 'dsu-source-input', className: 'dsu-srcinput', rows: 3, value: sourceDraft, placeholder: 'https://example.com/index.json\nowner/repo\nhttps://github.com/owner/repo/tree/main/path/to/index.json', onChange: (event) => setSourceDraft(event.target.value) }),
+            h('div', { className: 'dsu-addrow' },
+              h('button', { type: 'button', className: 'dsu-btn accent', disabled: state.sourceBusy || !sourceDraft.trim(), onClick: async () => {
+                const urls = sourceDraft.split(/\s+/).map((part) => part.trim()).filter(Boolean);
+                const result = await runSourceManage('add', { urls });
+                if (result) {
+                  setSourceDraft('');
+                  flash(`已加入 ${(result.added || []).length} 个源`, 'ok');
+                  setTimeout(() => void readStatus(), 900);
+                }
+              } }, state.sourceBusy ? '正在写入…' : '添加源'),
+              h('span', { className: 'dsu-msg dim' }, '自动补全 https；GitHub 仓库会展开为 raw 的 index.json。'),
+              h('button', { type: 'button', className: 'dsu-act', onClick: () => { setSourceDraft(''); setSheet(null); } }, '关闭')),
+            state.sourceError ? h('p', { className: 'dsu-msg bad', style: { marginTop: '7px' } }, state.sourceError) : null),
+          h('div', { className: 'dsu-sec' },
+            h('div', { className: 'dsu-sec-head' },
+              h('span', { className: 'dsu-sec-title' }, '社区预设'),
+              missingPresets.length > 0
+                ? h('button', { type: 'button', className: 'dsu-act', disabled: state.sourceBusy, onClick: () => addSources(missingPresets.map((preset) => preset.url), '社区预设') }, `加入全部未添加 (${missingPresets.length})`)
+                : h('span', { className: 'dsu-msg dim' }, '已全部添加')),
+            h('div', { className: 'dsu-presets' }, DSU_PRESETS.map((preset) => {
+              const added = !missingPresets.some((item) => item.id === preset.id);
+              return h('button', { key: preset.id, type: 'button', className: `dsu-preset${added ? ' added' : ''}`, disabled: added || state.sourceBusy, title: preset.url, onClick: () => void addSources([preset.url], preset.name) },
+                h('span', { className: 'dsu-preset-mark' }, preset.mark),
+                h('span', { className: 'dsu-preset-main' },
+                  h('span', { className: 'dsu-preset-name' }, preset.name, h('small', null, preset.note)),
+                  h('span', { className: 'dsu-preset-desc' }, preset.desc)),
+                h('span', { className: `dsu-preset-state${added ? '' : ' add'}` }, added ? '已添加' : '添加'));
+            })),
+            h('p', { className: 'dsu-set-note' }, '预设均为已验证的 format=1 索引；是否包含某个插件取决于该目录自身。全量索引较大，首次读取会慢一些。')),
+        );
+      };
+
+      const renderRow = (item) => {
+        const { row, name, origin, category, status, rawStatus, failed, total, from, to, hasNewer, displayNote, canUpgrade, isSelf, links, missing, optionalMissing, installable, blocked, needsAgent } = item;
+        const open = openRows.has(name);
+        const busy = (action) => state.actionBusy === `${name}:${action}`;
+        const repairing = busy('repair');
+        const repaired = item.repaired;
+        const tone = status === 'failed' ? 'bad' : status === 'current' || status === 'repaired' || status === 'updated' ? 'good' : status === 'skipped' || status === 'unknown' ? 'dim' : 'accent';
+        const repo = text(links.repository);
+        const source = text(links.source);
+        const sourceText = text(links.sourceText);
+        const runtimeProblems = ((row.runtime && row.runtime.rows) || []).filter((entry) => entry && (entry.phase === 'failed' || entry.diagnostic));
+        const diagnostic = runtimeProblems.map((entry) => `${text(entry.moduleName) || text(entry.entryId)}${entry.diagnostic ? `: ${text(entry.diagnostic)}` : ` (${text(entry.phase) || 'failed'})`}`).join('\n');
+        const normalized = total - failed;
+        const depTone = missing.length > 0 ? ' bad' : ' ok';
+        const copyTag = `agent:${name}`;
+        const selected = selectedNames.includes(name);
+        const factNodes = [
+          h('span', { key: 'deps', className: `dsu-fact${depTone}` }, missing.length > 0 ? `依赖缺失 ${missing.length} 项` : optionalMissing.length > 0 ? `依赖基本完整 · 可选 ${optionalMissing.length} 项未装` : h(React.Fragment, null, h(DsuIcon, { name: 'check', size: 12 }), '依赖完整')),
+          total > 0 ? h('span', { key: 'ext', className: 'dsu-fact' }, `${normalized} 个扩展正常`) : null,
+          text(item.deps && item.deps.dsh) ? h('span', { key: 'dsh', className: 'dsu-fact' }, `DSH ${text(item.deps.dsh)}`) : null,
+          h('span', { key: 'origin', className: 'dsu-fact' }, `来源 ${origin === 'npm' ? 'npm' : origin === 'git' ? 'git' : '本地'}`),
+        ];
+        const actionNodes = [];
+        if (canUpgrade && !isSelf) {
+          actionNodes.push(h('button', { key: 'up', type: 'button', className: 'dsu-act accent', disabled: anyBusy, title: `${name} → ${to}`, onClick: () => void runAction(name, 'upgrade') }, busy('upgrade') ? '正在升级…' : '升级到此版本'));
+        }
+        if ((rawStatus === 'failed' || canUpgrade || missing.length > 0 || text(row.note) === 'alias-manual') && needsAgent) {
+          actionNodes.push(h('button', { key: 'agent', type: 'button', className: 'dsu-act agent', title: translate('action.agentHint'), onClick: () => copyText(buildAgentPrompt(row, profileDir), copyTag, '已复制专属处理指令，粘贴给 DeepSeek 即可') }, h(DsuIcon, { name: 'copy', size: 12 }), copiedTag === copyTag ? '已复制处理指令' : '让 DeepSeek 处理'));
+        }
+        if (installable.length > 0) {
+          actionNodes.push(h('button', { key: 'deps', type: 'button', className: 'dsu-act warn', disabled: anyBusy, title: `安装：${installable.join('、')}`, onClick: () => void runAction(name, 'install-deps') }, busy('install-deps') ? '正在安装依赖…' : `安装缺失依赖 (${installable.length})`));
+        }
+        if (repo) actionNodes.push(h('a', { key: 'repo', className: 'dsu-act', href: repo, target: '_blank', rel: 'noreferrer noopener', title: repo }, '仓库', h(DsuIcon, { name: 'external', size: 11 })));
+        else if (source) actionNodes.push(h('a', { key: 'source', className: 'dsu-act', href: source, target: '_blank', rel: 'noreferrer noopener', title: source }, '源', h(DsuIcon, { name: 'external', size: 11 })));
+        const localTarget = text(links.localPath) || sourceText;
+        if (localTarget) actionNodes.push(h('button', { key: 'local', type: 'button', className: 'dsu-act', title: `在文件管理器中显示：${localTarget}`, onClick: () => void runOpenPath(localTarget) }, '本地', h(DsuIcon, { name: 'external', size: 11 })));
+        const detail = open ? h('div', { className: 'dsu-detail' },
+          text(row.description) ? h('p', { className: 'dsu-desc' }, text(row.description)) : null,
+          h('div', { className: 'dsu-facts' }, factNodes),
+          h('div', { className: 'dsu-actrow' }, actionNodes),
+          diagnostic ? h('div', { className: 'dsu-diag' }, diagnostic) : null,
+          (failed > 0 && !repaired) || repaired
+            ? h('div', { className: `dsu-repair${repaired ? ' done' : ''}` },
+                h('div', { className: 'dsu-repair-top' },
+                  h('span', { className: 'dsu-repair-title' }, h(DsuIcon, { name: repaired ? 'check' : 'wrench', size: 13 }), repaired ? '修复完成' : '修复这个插件'),
+                  h('span', { className: 'dsu-repair-tag' }, repaired ? '已处理' : '仅影响此插件')),
+                repaired
+                  ? h(React.Fragment, null,
+                      h('div', { className: 'dsu-repair-diag' }, h('span', { className: 'rdot' }), `重新挂载成功：${name} 的 ${Array.isArray(state.lastAction.rows) && state.lastAction.rows.length ? state.lastAction.rows.length : Math.max(1, failed || 1)} 个扩展已恢复加载，其它插件不受影响。`),
+                      h('div', { className: 'dsu-repair-actions' }, h('button', { type: 'button', className: 'dsu-act', onClick: () => toggleOpen(name) }, '收起')))
+                  : h(React.Fragment, null,
+                      h('div', { className: 'dsu-repair-diag' }, h('span', { className: 'rdot' }), `${failed} 个扩展没有加载。插件本体已安装，先重新启用这个扩展，同时刷新它的加载状态并检查依赖是否完整。`),
+                      h('div', { className: 'dsu-step' },
+                        h('span', { className: 'dsu-step-num' }, '1'),
+                        h('div', { className: 'dsu-step-text' },
+                          h('b', null, `重新挂载未加载的扩展（${failed} 个）`),
+                          h('span', null, '依次停用再启用加载失败的扩展，重新读取加载状态；不重装插件，也不清空它的数据。'))),
+                      h('div', { className: 'dsu-repair-actions' },
+                        h('button', { type: 'button', className: 'dsu-btn warn', disabled: anyBusy, onClick: () => void runAction(name, 'repair') }, repairing ? h(React.Fragment, null, h('span', { className: 'dsu-spin' }), ' 正在重新挂载…') : `重新挂载这 ${failed} 个扩展`),
+                        h('span', { className: 'dsu-repair-alt' }, '暂不处理', h('span', { style: { margin: '0 5px' } }, '·'), '若没有失败扩展但加载异常，会改为重新启用整个插件。'))))
             : null,
-        );
-      };
+        ) : null;
 
-      /** One card with two modes behind a tab switch, so the panel stays short. */
-      const renderSync = () => {
-        const tab = state.syncTab === 'account' ? 'account' : 'code';
-        return h(
-          'div',
-          { className: 'dshu-card' },
-          h(
-            'div',
-            { className: 'dshu-card-head' },
-            h('span', null, translate('sync.title')),
-            h(
-              'div',
-              { className: 'dshu-tabs', role: 'tablist' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  role: 'tab',
-                  'aria-selected': tab === 'code',
-                  className: `dshu-tab${tab === 'code' ? ' dshu-tab-on' : ''}`,
-                  onClick: () => commit({ syncTab: 'code' }),
-                },
-                translate('sync.tab.code'),
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  role: 'tab',
-                  'aria-selected': tab === 'account',
-                  className: `dshu-tab${tab === 'account' ? ' dshu-tab-on' : ''}`,
-                  onClick: () => commit({ syncTab: 'account' }),
-                },
-                translate('sync.tab.account'),
-              ),
-            ),
-          ),
-          tab === 'code' ? renderCode() : renderAccount(),
-        );
-      };
-
-      return h(
-        'div',
-        { className: 'dshu-page' },
-        h('style', null, CSS),
-        h(
-          'div',
-          { className: 'dshu-head' },
-          h(
-            'div',
-            null,
-            h('div', { className: 'dshu-title' }, translate('panel.title')),
-            h('div', { className: 'dshu-sub' }, translate('panel.subtitle')),
-          ),
-          h(
-            'div',
-            { className: 'dshu-actions' },
-            h(
-              'span',
-              {
-                className: 'dshu-time',
-                title:
-                  display && display.finishedAt
-                    ? new Date(display.finishedAt).toLocaleString()
-                    : undefined,
-              },
-              [
-                translate('panel.lastCheck'),
-                formatWhen(display && display.finishedAt),
-                triggerLabel && triggerLabel !== trigger ? `· ${triggerLabel}` : '',
-              ]
-                .filter(Boolean)
-                .join(' '),
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dshu-btn dshu-btn-primary',
-                disabled: running,
-                onClick: () => {
-                  void runCheck();
-                },
-              },
-              running ? translate('panel.checking') : translate('panel.check'),
-            ),
-          ),
-        ),
-
-        display
-          ? h(
-              'div',
-              { className: 'dshu-counts' },
-              translate('panel.counts', {
-                checked: counts.checked,
-                updated: counts.updated,
-                current: counts.current,
-                unknown: counts.unknown,
-                failed: errorRows.length,
-              }),
-            )
-          : null,
-
-        running ? h('div', { className: 'dshu-hint' }, translate('panel.running')) : null,
-        actionText ? h('div', { className: 'dshu-hint dshu-hint-strong' }, actionText) : null,
-        state.openError ? h('div', { className: 'dshu-hint dshu-sync-bad' }, state.openError) : null,
-
-        state.error
-          ? h(
-              'div',
-              { className: 'dshu-card dshu-offline', role: 'alert' },
-              h('div', { className: 'dshu-card-head' }, translate('panel.offline')),
-              h(
-                'div',
-                { className: 'dshu-offline-body' },
-                h(
-                  'span',
-                  { className: 'dshu-offline-reason' },
-                  translate('panel.offlineDetail', { reason: state.error }),
-                ),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dshu-btn',
-                    onClick: () => {
-                      void readStatus();
-                    },
-                  },
-                  translate('panel.retry'),
-                ),
-              ),
-            )
-          : null,
-
-        issueCard(errorRows, 'error'),
-        issueCard(warningRows, 'warning'),
-        (display && Array.isArray(display.ignored) ? display.ignored : []).length > 0
-          ? h(
-              'div',
-              { className: 'dshu-hint' },
-              translate('panel.ignoredCount', {
-                n: (display.ignored ?? []).length,
-              }),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dshu-btn dshu-btn-sm',
-                  onClick: () => {
-                    void runAck('clear');
-                  },
-                },
-                translate('panel.restoreIgnored'),
-              ),
-            )
-          : null,
-
-        counts.updated > 0
-          ? h(
-              'div',
-              { className: 'dshu-hint dshu-hint-strong' },
-              translate('panel.refreshHint'),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dshu-btn dshu-btn-sm',
-                  onClick: () => {
-                    window.location.reload();
-                  },
-                },
-                translate('panel.refresh'),
-              ),
-            )
-          : null,
-
-        h(SettingsCard, { settings, saving: state.settingsSaving }),
-
-        renderSync(),
-        h(
-          'div',
-          { className: 'dshu-card' },
-          h(
-            'div',
-            { className: 'dshu-card-head' },
-            h('span', null, translate('panel.plugins')),
-            h(
-              'div',
-              { className: 'dshu-head-right' },
-              h(
-                'label',
-                { className: 'dshu-headselect' },
-                h('span', null, translate('panel.sort')),
-                h(
-                  'select',
-                  {
-                    value: sortMode,
-                    onChange: (event) => commit({ sortMode: event.target.value }),
-                  },
-                  SORT_MODES.map((mode) =>
-                    h(
-                      'option',
-                      { value: mode, key: mode },
-                      translate(`panel.sort.${mode}`),
-                    ),
-                  ),
-                ),
-              ),
-              h(
-                'label',
-                { className: 'dshu-headselect', title: translate('panel.pageSizeTitle') },
-                h('span', null, translate('panel.pageSize')),
-                h(
-                  'select',
-                  {
-                    value: String(pageSize),
-                    onChange: (event) => commit({ pageSize: Number(event.target.value), page: 1 }),
-                  },
-                  PAGE_SIZES.map((size) =>
-                    h(
-                      'option',
-                      { value: String(size), key: size },
-                      translate('panel.pageSizeN', { n: size }),
-                    ),
-                  ),
-                ),
-              ),
-              selectedSet.size > 0
-                ? h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'dshu-btn dshu-btn-danger dshu-btn-sm',
-                      disabled: Boolean(state.actionBusy) || running,
-                      title: translate('panel.uninstallSelectedHint'),
-                      onClick: () => {
-                        void uninstallSelected();
-                      },
-                    },
-                    state.actionBusy === 'uninstall-all'
-                      ? translate('panel.uninstalling')
-                      : translate('panel.uninstallSelected', { n: selectedSet.size }),
-                  )
+        return h('div', { key: name, 'data-name': name, className: `dsu-item${open ? ' open' : ''}` },
+          h('div', { className: `dsu-row${open ? ' open' : ''}${status === 'current' || status === 'repaired' || status === 'updated' ? ' quiet' : ''}${pickMode ? ' picking' : ''}`,
+            onClick: (event) => { if (event.target && event.target.closest && event.target.closest('button,a,input,select,label')) return; toggleOpen(name); } },
+            h('span', { className: 'dsu-pkcell' }, pickMode ? h('input', { type: 'checkbox', 'aria-label': `选择 ${name} 卸载`, checked: selected, disabled: isSelf, onChange: () => toggleSelected(name) }) : null),
+            h('span', { className: 'dsu-origin-host' },
+              h('span', { className: `dsu-origin ${origin}` }, origin),
+              h('button', { type: 'button', className: 'dsu-namebtn', title: `${name} · ${open ? '收起插件详情' : '点击展开插件详情'}`, 'aria-expanded': open, onClick: () => toggleOpen(name) },
+                h('span', { className: 'dsu-name-text' }, name),
+                h(DsuIcon, { name: open ? 'up' : 'down', size: 12, className: 'dsu-chev' }))),
+            h('span', { className: `dsu-health${failed > 0 && !repaired ? ' bad' : ''}` }, failed > 0 && !repaired ? `${failed} 个扩展未加载` : total > 0 ? `${normalized} 个扩展正常` : total === 0 ? '无扩展入口' : ''),
+            h('span', { className: 'dsu-vers' },
+              h('span', { className: 'dsu-vcur' }, from || '—'),
+              canUpgrade ? h(React.Fragment, null, h('span', { className: 'dsu-arrow', 'aria-hidden': 'true' }, '→'), h('span', { className: 'dsu-vto' }, to)) : null),
+            h('span', { className: `dsu-status tone-${tone}` },
+              h('span', { className: 'dsu-sline' }, h('span', { className: `dsu-dot ${tone === 'good' ? 'good' : tone === 'bad' ? 'bad' : tone === 'accent' ? 'accent' : tone === 'dim' ? 'dim' : 'dim'}` }), h('span', { className: 'dsu-txt' }, statusText(status))),
+              displayNote ? h('span', { className: 'dsu-snote' }, displayNote) : null),
+            h('span', { className: 'dsu-ops' },
+              canUpgrade && !isSelf && !pickMode
+                ? h('button', { type: 'button', className: 'dsu-btn dsu-up dsu-sm', disabled: anyBusy, title: `${name} → ${to}`, onClick: () => void runAction(name, 'upgrade') }, busy('upgrade') ? '升级中…' : translate('action.upgrade'))
                 : null,
-              h(
-              'button',
-              {
-                type: 'button',
-                className: 'dshu-btn dshu-btn-upgrade dshu-btn-sm',
-                disabled: upgradable.length === 0 || running,
-                title:
-                  upgradable.length === 0 ? translate('upgradeAllNone') : translate('upgradeAll'),
-                onClick: () => {
-                  void runUpgradeAll();
-                },
-              },
-              upgradeRunning && upgradeAll
-                ? translate('upgradeAllRunning', {
-                    done: (upgradeAll.items ?? []).length,
-                    total: upgradeAll.total ?? upgradable.length,
-                  })
-                : upgradable.length === 0
-                  ? translate('upgradeAll')
-                  : translate('upgradeAllWithCount', { n: upgradable.length }),
-            ),
-            ),
+              failed > 0 && !repaired && !pickMode
+                ? h('button', { type: 'button', className: 'dsu-btn dsu-repair dsu-sm', disabled: anyBusy, title: open ? '收起修复面板' : '展开并修复未加载的扩展', onClick: () => { if (!open) toggleOpen(name); } }, repairing ? '修复中…' : '修复')
+                : null,
+              !pickMode ? h('button', { type: 'button', className: 'dsu-more' + (open ? ' on' : ''), title: open ? '收起详情' : '展开详情', 'aria-label': open ? '收起详情' : '展开详情', onClick: () => toggleOpen(name) }, h(DsuIcon, { name: 'down', size: 15 })) : null),
           ),
-          upgradeAll && !upgradeAll.running && (upgradeAll.items ?? []).length > 0
-            ? h(
-                'div',
-                { className: 'dshu-empty', style: { padding: '8px 16px' } },
-                translate('upgradeAllDone', {
-                  ok: (upgradeAll.items ?? []).filter((item) => item.status === 'updated').length,
-                  failed: (upgradeAll.items ?? []).filter((item) => item.status === 'failed').length,
-                }),
-              )
-            : null,
-          plugins.length === 0
-            ? h('div', { className: 'dshu-empty' }, emptyText)
-            : h(
-                React.Fragment,
-                null,
-                h(
-                  'div',
-                  { className: 'dshu-row dshu-row-head' },
-                  h(
-                    'span',
-                    { className: 'dshu-pick' },
-                    // This box switches bulk mode on (selecting everything) and off
-                    // (hiding every row box again).
-                    h('input', {
-                      type: 'checkbox',
-                      checked: Boolean(state.pickMode),
-                      title: translate('panel.selectAll'),
-                      onChange: (event) => {
-                        const on = event.target.checked;
-                        commit({ pickMode: on, selected: on ? selectable : [] });
-                      },
-                    }),
-                  ),
-                  h('span', null, translate('panel.col.name')),
-                  h('span', null, translate('panel.col.current')),
-                  h('span', null, translate('panel.col.latest')),
-                  h('span', null, translate('panel.col.status')),
-                  h('span', { style: { textAlign: 'right' } }, translate('panel.col.actions')),
-                ),
-                pageGroups.map((group) =>
-                  h(
-                    React.Fragment,
-                    { key: group.category },
-                    h(
-                      'div',
-                      { className: 'dshu-grouphead' },
-                      h('span', null, translate(`panel.category.${group.category}`)),
-                      h(
-                        'span',
-                        { className: 'dshu-groupcount' },
-                        `(${group.rows.length}) · ${translate(`panel.categoryHint.${group.category}`)}`,
-                      ),
-                    ),
-                    group.rows.map((row) =>
-                      h(PluginRow, {
-                        key: text(row.name),
-                        row,
-                        busyKey: state.actionBusy,
-                        running,
-                        profileDir: text(display && display.runtime && display.runtime.profileDir),
-                        selected: selectedSet.has(text(row.name)),
-                        onSelect: toggleSelect,
-                        pickMode: Boolean(state.pickMode),
-                      }),
-                    ),
-                  ),
-                ),
-                totalPages > 1
-                  ? h(
-                      'div',
-                      { className: 'dshu-pager' },
-                      h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dshu-btn dshu-btn-sm',
-                          disabled: currentPage <= 1,
-                          onClick: () => commit({ page: currentPage - 1 }),
-                        },
-                        translate('panel.prevPage'),
-                      ),
-                      h(
-                        'span',
-                        null,
-                        translate('panel.pageOf', { i: currentPage, n: totalPages }),
-                      ),
-                      h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dshu-btn dshu-btn-sm',
-                          disabled: currentPage >= totalPages,
-                          onClick: () => commit({ page: currentPage + 1 }),
-                        },
-                        translate('panel.nextPage'),
-                      ),
-                    )
-                  : null,
-              ),
-        ),
+          detail,
+        );
+      };
 
-        h(
-          'div',
-          { className: 'dshu-card' },
-          h('div', { className: 'dshu-card-head' }, translate('panel.sources')),
-          marketOff
-            ? h('div', { className: 'dshu-empty' }, translate('panel.sourceNoService'))
-            : sources.length === 0
-              ? h('div', { className: 'dshu-empty' }, emptyText)
-              : sources.map((row, index) =>
-                  h(
-                    'div',
-                    { className: 'dshu-source', key: `${text(row.url)}-${index}` },
-                    h(
-                      'div',
-                      { className: 'dshu-source-text' },
-                      h('div', { className: 'dshu-source-url' }, localized(row.title) || text(row.url)),
-                      localized(row.title) ? h('div', { className: 'dshu-source-url' }, text(row.url)) : null,
-                      row.stale
-                        ? h(
-                            'div',
-                            { className: 'dshu-source-url dshu-flag-warn' },
-                            translate('sources.stale', { time: formatClock(row.fetchedAt) }),
-                          )
-                        : row.reachable
-                          ? h(
-                              'div',
-                              { className: 'dshu-source-url' },
-                              translate('sources.fetchedAt', { time: formatClock(row.fetchedAt) }),
-                            )
-                          : null,
-                    ),
-                    h(
-                      'div',
-                      { className: 'dshu-chip' },
-                      h('span', {
-                        className: `dshu-dot dshu-dot-${row.reachable ? (row.stale ? 'skipped' : 'current') : 'failed'}`,
-                      }),
-                      h(
-                        'span',
-                        null,
-                        row.reachable
-                          ? `${translate('panel.sourceReachable')} · ${translate('panel.sourceEntries', {
-                              n: row.entries ?? 0,
-                            })}`
-                          : translate('panel.sourceFailed'),
-                      ),
-                      !row.reachable || row.stale
-                        ? h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'dshu-btn dshu-btn-warn dshu-btn-sm',
-                              disabled: state.retryingSources || running,
-                              onClick: () => {
-                                void runSourceRetry();
-                              },
-                            },
-                            state.retryingSources
-                              ? translate('panel.retrying')
-                              : translate('panel.retrySource'),
-                          )
-                        : null,
-                      // A source that cannot be read is exactly the case a user cannot
-                      // fix alone: offer the diagnosis as a prompt instead of a retry loop.
-                      !row.reachable || row.stale
-                        ? h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'dshu-btn dshu-btn-sm',
-                              title: translate('panel.sourceAgentHint'),
-                              onClick: () => {
-                                void copySourcePrompt(row);
-                              },
-                            },
-                            sourceCopied === text(row.url)
-                              ? translate('panel.sourceAgentCopied')
-                              : translate('panel.sourceAgent'),
-                          )
-                        : null,
-                      h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dshu-btn dshu-btn-sm',
-                          disabled: state.sourceBusy || running,
-                          onClick: async () => {
-                            if (await runSourceManage('remove', text(row.url))) return;
-                          },
-                        },
-                        translate('sources.remove'),
-                      ),
-                    ),
-                  ),
-                ),
-          marketOff
-            ? null
-            : h(
-                'div',
-                { className: 'dshu-source-manage' },
-                h('span', { className: 'dshu-source-manage-title' }, translate('sources.manage')),
-                h('input', {
-                  className: 'dshu-input',
-                  type: 'url',
-                  placeholder: translate('sources.placeholder'),
-                  value: sourceDraft,
-                  onChange: (event) => setSourceDraft(event.target.value),
-                }),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dshu-btn dshu-btn-sm',
-                    disabled: state.sourceBusy || !sourceDraft.trim(),
-                    onClick: async () => {
-                      if (await runSourceManage('add', sourceDraft.trim())) setSourceDraft('');
-                    },
-                  },
-                  translate('sources.add'),
-                ),
-                state.sourceError
-                  ? h(
-                      'span',
-                      { className: 'dshu-source-url dshu-flag-bad' },
-                      translate('sources.error', { reason: state.sourceError }),
-                    )
-                  : null,
-              ),
-        ),
+      const errors = Array.isArray(display && display.errors) ? display.errors.filter((row) => row && !row.ignored) : [];
+      const warningRows = errors.filter((row) => text(row.severity) === 'warning');
+      const errorRows = errors.filter((row) => text(row.severity) !== 'warning');
+      const renderErrorGroup = (list, warning) => list.length === 0 ? null : h('div', { className: `dsu-errors${warning ? ' warn' : ''}` },
+        h('div', { className: 'dsu-err-head' }, warning ? `提示 ${list.length}` : `检测到 ${list.length} 个问题`, h('span', { className: 'dsu-msg dim' }, '可在下一轮检查中重试')),
+        list.map((row) => h('div', { className: 'dsu-err', key: `${text(row.key)}:${text(row.target)}` },
+          h('span', { className: 'dsu-err-dot' }),
+          h('div', { className: 'dsu-err-body' },
+            h('div', { className: 'dsu-err-line' }, `${translate(`stage.${text(row.stage)}`) || text(row.stage)} · ${text(row.target)}`),
+            h('div', { className: 'dsu-err-msg' }, text(row.message) || text(row.detail)),
+            row.hint ? h('div', { className: 'dsu-msg dim' }, text(row.hint)) : null),
+          h('div', { className: 'dsu-err-actions' },
+            String(text(row.stage)).startsWith('github') || String(text(row.stage)).startsWith('source')
+              ? h('button', { type: 'button', className: 'dsu-btn soft dsu-sm', onClick: () => { if (String(text(row.stage)).startsWith('source')) void runSourceRetry(); else void runCheck(); } }, '重试')
+              : null,
+            h('button', { type: 'button', className: 'dsu-btn soft dsu-sm', onClick: () => void runAck('ignore', text(row.key)) }, '忽略')))));
 
-        h(
-          'div',
-          { className: 'dshu-footer' },
-          translate('footer', {
-            version: text(display && display.runtime && display.runtime.version) || '1.0.0',
-          }),
-        ),
+      const header = h('div', { className: 'dsu-head' },
+        h('div', { className: 'dsu-head-left' },
+          h('span', { className: 'dsu-mark' }, h(UpdaterMark, { size: 36 })),
+          h('div', null,
+            h('h1', { className: 'dsu-h1' }, translate('panel.title')),
+            h('p', { className: 'dsu-sub' }, translate('panel.subtitle')))),
+        h('div', { className: 'dsu-head-actions' },
+          h('span', { className: 'dsu-last' }, `上次检查 ${formatWhen(display && display.finishedAt)}`),
+          h('button', { type: 'button', className: 'dsu-btn soft', onClick: () => openSheet('settings') }, h(DsuIcon, { name: 'sliders', size: 14 }), '同步与自检'),
+          h('button', { type: 'button', className: 'dsu-btn soft', onClick: () => openSheet('sources') }, h(DsuIcon, { name: 'layers', size: 14 }), '插件源'),
+          h('button', { type: 'button', className: 'dsu-btn soft', disabled: running, onClick: () => void runCheck() }, running ? h('span', { className: 'dsu-spin' }) : h(DsuIcon, { name: 'refresh', size: 14 }), running ? '检查中…' : translate('panel.check'))));
+
+      return h('div', { className: 'dshu-page dsu-shell' },
+        h('style', null, CSS),
+        header,
+        autoReloading ? h('div', { className: 'dsu-banner' }, h('span', { className: 'dsu-spin' }), '操作完成，正在自动刷新页面以加载最新状态…') : null,
+        h('div', { className: 'dsu-bar' },
+          h('div', { className: 'dsu-filters' }, CHIPS.map(([key, label, tone]) => h('button', { key, type: 'button', className: `dsu-chip${filter === key ? ' on' : ''}`, 'aria-pressed': filter === key, onClick: () => commit({ filter: key, page: 1 }) },
+            tone ? h('span', { className: `dsu-dot ${tone}` }) : null, label, h('b', null, counts[key])))),
+          h('div', { className: 'dsu-bar-right' },
+            h('label', { className: 'dsu-pick' }, '排序',
+              h('select', { className: 'dsu-select', value: state.sortMode || 'default', 'aria-label': '排序方式', onChange: (event) => commit({ sortMode: event.target.value, page: 1 }) },
+                SORT_MODES.map((mode) => h('option', { key: mode, value: mode }, translate(`panel.sort.${mode}`) || mode)))),
+            h('button', { type: 'button', className: `dsu-btn ${upgradeRunning ? '' : 'accent'}`, disabled: anyBusy || pickMode || counts.upgrade === 0 && !upgradeAll, onClick: () => void runUpgradeAll(), title: pickMode ? '正在卸载模式中，退出后再升级' : '逐个升级所有有新版本的插件' }, upgradeRunning ? h('span', { className: 'dsu-spin' }) : null, upgradeRunning ? '正在升级…' : `${translate('panel.upgradeAll') || '一键升级'} (${Object.values(viewAll).filter((item) => item.canUpgrade && !item.isSelf).length})`),
+            h('button', { type: 'button', className: `dsu-btn dsu-bulk${pickMode ? ' on' : ''}`, disabled: anyBusy, title: pickMode ? '退出卸载模式' : '卸载插件：点开后勾选要卸载的插件', 'aria-label': pickMode ? '退出卸载模式' : '卸载插件', 'aria-pressed': pickMode, onClick: () => { setConfirmKill(null); commit(pickMode ? { pickMode: false, selected: [] } : { pickMode: true, selected: [] }); } }, h(DsuIcon, { name: pickMode ? 'close' : 'retire', size: 13 }), pickMode ? '退出' : '卸载'))),
+        running ? h('div', { className: 'dsu-banner' }, h('span', { className: 'dsu-spin' }), running && display && display.phase ? `正在检查… ${text(display.phase)}` : '正在检查插件与插件源…') : null,
+        state.error ? h('div', { className: 'dsu-errors' }, h('div', { className: 'dsu-err-head' }, '操作遇到问题'), h('div', { className: 'dsu-err' }, h('span', { className: 'dsu-err-dot' }), h('div', { className: 'dsu-err-body' }, h('div', { className: 'dsu-err-msg' }, state.error)))) : null,
+        state.openError ? h('div', { className: 'dsu-errors', role: 'alert' }, h('div', { className: 'dsu-err-head' }, '未能打开本地位置'), h('div', { className: 'dsu-err' }, h('span', { className: 'dsu-err-dot' }), h('div', { className: 'dsu-err-body' }, h('div', { className: 'dsu-err-msg' }, state.openError), state.openErrorPath ? h('div', { className: 'dsu-msg dim' }, state.openErrorPath) : null))) : null,
+        renderErrorGroup(errorRows, false),
+        renderErrorGroup(warningRows, true),
+        h('div', { className: 'dsu-card' },
+          h('div', { className: 'dsu-list-head' },
+            h('input', { type: 'checkbox', className: 'dsu-check', 'aria-label': pickMode ? '全选或取消全选当前页可卸载插件' : '进入批量卸载模式', title: pickMode ? '全选或取消全选当前页' : '进入批量卸载模式', checked: pickMode && allVisibleSelected, onChange: (event) => { const on = event.target.checked; setConfirmKill(null); if (!pickMode) { commit({ pickMode: true, selected: on ? selectableRows.map((item) => item.name) : [] }); return; } const next = new Set(selectedNames); for (const item of selectableRows) { if (on) next.add(item.name); else next.delete(item.name); } commit({ selected: Array.from(next) }); } }),
+            h('span', { className: 'dsu-th name' }, '名称'),
+            h('span', { className: 'dsu-th ext' }, '扩展'),
+            h('span', { className: 'dsu-th ver' }, '版本'),
+            h('span', { className: 'dsu-th st' }, '状态'),
+            h('span', { className: 'dsu-th op' }, '操作')),
+          pickMode ? h('div', { className: 'dsu-pickbar' },
+            h('span', null, '卸载模式：', h('b', null, `已选 ${selectedNames.length} 个插件`), ' · 勾选要卸载的插件，再点确认。'),
+            h('div', { className: 'dsu-pickbar-actions' },
+              h('button', { type: 'button', className: 'dsu-btn soft dsu-sm', disabled: state.actionBusy, onClick: () => commit({ selected: selectedNames.length > 0 ? [] : viewAll.filter((item) => !item.isSelf).map((item) => item.name) }) }, selectedNames.length > 0 ? '取消全选' : '全选'),
+              h('button', { type: 'button', className: 'dsu-btn dsu-danger dsu-sm', disabled: Boolean(state.actionBusy) || selectedNames.length === 0, onClick: () => void uninstallSelected() }, state.actionBusy && String(state.actionBusy).endsWith(':uninstall') ? '正在卸载…' : confirmKill === '__batch__' ? `确认卸载 (${selectedNames.length})` : `卸载所选 (${selectedNames.length})`),
+              h('button', { type: 'button', className: 'dsu-btn soft dsu-sm', disabled: Boolean(state.actionBusy), onClick: () => commit({ pickMode: false, selected: [] }) }, '取消'))) : null,
+          running && rows.length === 0 && !display ? h('div', { className: 'dsu-empty' }, h(DsuIcon, { name: 'refresh', size: 26 }), translate('panel.loadingList')) : null,
+          rows.length === 0 && display && !running ? h('div', { className: 'dsu-empty' }, h(DsuIcon, { name: 'layers', size: 26 }), translate('panel.empty')) : null,
+          sorted.length === 0 && rows.length > 0 ? h('div', { className: 'dsu-empty' }, h(DsuIcon, { name: filter === 'upgrade' ? 'check' : 'layers', size: 26 }), filter === 'upgrade' ? '当前没有可更新的插件。' : '这个筛选下没有插件。') : null,
+          grouped.map((group) => h('div', { key: group.key, className: 'dsu-group' },
+            h('div', { className: 'dsu-group-head' }, group.title, h('span', { className: 'dsu-group-count' }, String(group.items.length)), h('span', { className: 'dsu-group-note' }, '· ' + group.note)),
+            group.items.map((item) => renderRow(item)))),
+          rows.length > 0 ? h('div', { className: 'dsu-foot' },
+            h('span', { className: 'dsu-footinfo' }, `共 ${rows.length} 个插件 ·`, filter === 'all' && sorted.length === rows.length ? ` 当前显示 ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, sorted.length)}` : ` 当前筛选 ${sorted.length} 个`),
+            h('span', { className: 'dsu-pk-grow' }),
+            h('label', { className: 'dsu-pick' }, '每页',
+              h('select', { className: 'dsu-select', value: pageSize, 'aria-label': '每页数量', onChange: (event) => commit({ pageSize: Number(event.target.value), page: 1 }) }, PAGE_SIZES.map((size) => h('option', { key: size, value: size }, `${size} 条`)))),
+            h('span', { className: 'dsu-msg dim' }, `第 ${page} / ${totalPages} 页`),
+            totalPages > 1 ? h(React.Fragment, null,
+              h('button', { type: 'button', className: 'dsu-pgbtn', disabled: page <= 1, onClick: () => commit({ page: page - 1 }) }, '上一页'),
+              h('button', { type: 'button', className: 'dsu-pgbtn', disabled: page >= totalPages, onClick: () => commit({ page: page + 1 }) }, '下一页')) : null) : null),
+        sheet ? h('div', { className: 'dsu-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': sheet === 'settings' ? '同步与自检' : '插件源管理', onMouseDown: (event) => { if (event.target === event.currentTarget) setSheet(null); } },
+          h('div', { className: 'dsu-scrim', onClick: () => setSheet(null) }),
+          h('div', { className: 'dsu-sheet' }, sheet === 'settings' ? renderSettings() : renderSources())) : null,
+        notice ? h('div', { className: `dsu-toast${notice.tone === 'bad' ? ' bad' : ''}`, role: 'status' }, h(DsuIcon, { name: notice.tone === 'bad' ? 'close' : 'check', size: 15 }), h('span', null, notice.text), h('button', { type: 'button', 'aria-label': '关闭提示', onClick: () => setNotice(null) }, '×')) : null,
       );
     }
 
@@ -3935,4 +3660,3 @@ window.__ModuleLoader__.load({
     };
   },
 });
-

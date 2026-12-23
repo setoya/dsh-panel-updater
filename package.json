@@ -1,7 +1,7 @@
 {
   "name": "dsh-panel-updater",
-  "version": "1.1.1",
-  "description": "Sidebar updater for DeepSeek Harness: checks every installed plugin and plugin source, updates silently, reports dependency and extension problems with one-click repairs, and carries the whole setup to another device as a sync code.",
+  "version": "1.1.2",
+  "description": "Modern sidebar updater for DeepSeek Harness: filter and inspect installed plugins, update or repair them, uninstall safely behind confirmation, manage multiple plugin sources, and move your setup with auto-copied, masked sync codes.",
   "type": "module",
   "license": "MIT",
   "icon": "./icon.svg",
@@ -66,7 +66,5 @@
     }
   }
 }
-
-
 
 
