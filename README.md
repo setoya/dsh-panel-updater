@@ -1,11 +1,20 @@
-# 更新器 · dsh-panel-updater
+<div align="center">
+  <img src="./docs/assets/readme-banner.svg" width="920" alt="dsh-panel-updater — 更新器，也能安全地更新自己">
+  <h1>dsh-panel-updater</h1>
+  <p><strong>DeepSeek Harness 的侧栏更新器：看清每个插件，安全更新，出问题能修，换台设备也能带走。</strong></p>
+  <p>
+    <a href="./README.md"><strong>简体中文</strong></a> · <a href="./README.en.md">English</a>
+  </p>
+  <p>
+    <a href="https://www.npmjs.com/package/dsh-panel-updater"><img src="https://img.shields.io/npm/v/dsh-panel-updater?style=flat-square&logo=npm&color=2563eb" alt="npm version"></a>
+    <a href="https://github.com/setoya/dsh-panel-updater/releases/latest"><img src="https://img.shields.io/github/v/release/setoya/dsh-panel-updater?style=flat-square&label=release&color=8b5cf6" alt="GitHub release"></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/github/license/setoya/dsh-panel-updater?style=flat-square&color=22c55e" alt="MIT license"></a>
+    <a href="https://github.com/setoya/dsh-panel-updater"><img src="https://img.shields.io/github/stars/setoya/dsh-panel-updater?style=flat-square&logo=github&label=stars&color=7c3aed" alt="GitHub stars"></a>
+    <a href="https://dshopen.org/zh/plugins/dsh-panel-updater/"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fdshopen.org%2Fbadge%2Fdsh-panel-updater.json" alt="开放插件市场"></a>
+  </p>
+</div>
 
-> DeepSeek Harness 的左侧栏更新器：一次点击，看清每个插件的版本、依赖与扩展状态。
-
-[![npm](https://img.shields.io/npm/v/dsh-panel-updater?color=2563eb&logo=npm)](https://www.npmjs.com/package/dsh-panel-updater)
-[![license](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-7c3aed)](https://github.com/deepseek-ai)
-[![开放插件市场](https://img.shields.io/endpoint?url=https%3A%2F%2Fdshopen.org%2Fbadge%2Fdsh-panel-updater.json)](https://dshopen.org/zh/plugins/dsh-panel-updater/)
+> 界面示意图不等于你的本机状态。本项目的[贡献指南](./CONTRIBUTING.md)、[安全策略](./SECURITY.md)、[MIT 许可证](./LICENSE)与[发布说明](./docs/releases/v1.1.8.md)都可以直接点击查看。
 
 装到十几个插件之后，麻烦的其实只有三件事：**谁该更新**、**为什么不工作了**、**换台电脑怎么搬过去**。更新器把这三件事收进一个面板。
 
@@ -234,19 +243,7 @@ dsh plugin add dsh-panel-updater
 
 ## English
 
-A sidebar updater for DeepSeek Harness. It reads every plugin in your profile, compares versions against npm and your configured plugin indexes, installs newer versions silently, and checks two things most tools ignore: **peer dependencies** (required vs optional) and **extension load state**. Version 1.1.7 opens version rollback to **any older published version**, not just the previous update or a version installed by this panel. For registry and npm-alias installs, expand a row and choose “Rollback versions” to browse every earlier published release (including prereleases), filter by version, select an installable target and confirm it explicitly. Non-bundle releases are marked unavailable; DSH validates and performs the install, restores the previous version on failure, and the version just backed away from is held so automatic updates do not immediately reinstall it. The footer now shows the actually loaded updater version. It keeps the 1.1.6 status filters (All and Up to date always shown; other filters only when their count is above zero), per-version holds, the rollback hint for a previous update made by the panel, and the four-column table: name/source, extension health, version and status only. There is no separate Actions column and no repeated row buttons; click a row, its name or the chevron to expand details with per-plugin actions, dependency diagnostics, repair steps and repository/source/local links. The layout adapts to the pane's own width: four balanced columns from 720px of content width, with tighter spacing below 880px, and neat two-line rows only below that. Uninstall lives in one place: the red header button enters multi-select mode and the chosen plugins still require a second confirmation; the updater never uninstalls itself. Version 1.1.2 rebuilt the panel around clickable status filters and colour-coded actions, folded background checks and sync into one sheet, added multi-address and seven verified community source presets, refreshes the page after changes, and keeps full sync codes off screen after automatically copying them to the clipboard. The list sorts by name or install time, pages 10/20/30 rows, and an unreachable plugin source offers a ready-made diagnosis prompt.
-
-Version 1.1.8 lets the npm-installed updater update **itself** safely. Expand its row and choose **Update and reload** (or **Retry update** after a failure), or enable automatic installation to let the Host replace the package and hot-reload the new module. The header's **Update all (N)** button intentionally excludes the updater itself; an npm-installed updater stays in the cloud-source group with an npm badge. Source checkouts, links, and Git installs remain read-only and are never overwritten. A small local hand-off in `dsh-updater-self-update.json` lets the newly loaded instance report success once. Failed or interrupted activation stays visible with its reason, keeps the usable previous process and offers Retry update instead of claiming the updater is current; the same failed release is not retried in a tight automatic loop. Choose **Ignore this version** to hold one offered release of the updater; it moves to the Ignored filter and offers **Restore <version>**, while newer releases are still offered normally. The updater never rolls back, uninstalls, remounts, installs dependencies for, or records rollback history for itself.
-
-Colours follow the theme rather than fighting it: surfaces, text, borders and the accent all come from the theme's own tokens, with a fallback for each, and the light/dark fallback is picked at runtime from the theme's body-text luminance. Status colours are deliberately **not** themeable — an error is red and a warning is orange in every theme.
-
-Every route is admitted through the Host's browser session (`ctx.connection.admit`): an unauthenticated request gets `401`, a cross-site or rebinding Host gets `403`.
-
-```powershell
-dsh plugin add dsh-panel-updater
-```
-
-Requires DSH `>=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0`, desktop and web.
+[English README](./README.en.md) · [Install](./README.en.md#install) · [Self-update, rollback and repair](./README.en.md#what-it-does) · [Privacy and security](./README.en.md#privacy-and-security) · [Contributing](./CONTRIBUTING.en.md) · [Security policy](./SECURITY.en.md)
 
 ---
 
