@@ -309,6 +309,10 @@ window.__ModuleLoader__.load({
         'status.unknown': '未核对',
         'status.failed': '失败',
         'note.self': '不自动更新自身',
+        'note.self-auto': '发现新版本时自动更新并重载',
+        'note.self-local': '本地或自定义安装，不覆盖源码',
+        'note.self-updated': '已更新并载入新版本',
+        'note.self-update-failed': '更新未完成，当前仍运行原版本',
         'note.git': '随源仓库更新',
         'note.not-updatable': '本地安装，无源可拉取',
         'note.not-found': '源中未找到该包',
@@ -326,6 +330,7 @@ window.__ModuleLoader__.load({
         'note.version-ignored': '已忽略此版本，不会自动安装',
         'stage.registry': '源查询',
         'stage.update': '更新',
+        'stage.self-update': '自身更新',
         'stage.list-bundles': '读取插件清单',
         'stage.source-list': '读取插件源列表',
         'stage.source-index': '插件源索引',
@@ -565,6 +570,10 @@ window.__ModuleLoader__.load({
         'status.unknown': 'Not checked',
         'status.failed': 'Failed',
         'note.self': 'Never updates itself',
+        'note.self-auto': 'Updates and reloads itself when a release is available',
+        'note.self-local': 'Local or custom install; its source files are never replaced',
+        'note.self-updated': 'Updated and running the new version',
+        'note.self-update-failed': 'Update did not finish; the original version is still running',
         'note.git': 'Follows its repository',
         'note.not-updatable': 'Local install; no source to pull',
         'note.not-found': 'Not published on the source',
@@ -582,6 +591,7 @@ window.__ModuleLoader__.load({
         'note.version-ignored': 'This version is ignored and will not be installed automatically',
         'stage.registry': 'Source lookup',
         'stage.update': 'Update',
+        'stage.self-update': 'Self-update',
         'stage.list-bundles': 'Reading the plugin list',
         'stage.source-list': 'Reading plugin sources',
         'stage.source-index': 'Plugin source index',
@@ -3180,7 +3190,12 @@ window.__ModuleLoader__.load({
       const viewAll = rows.map((row, index) => {
         const name = text(row.name);
         const category = text(row.category) || 'registry';
-        const merged = category === 'self' || category === 'git' ? 'local' : category;
+        // A registry-installed updater describes its real origin just like any
+        // other npm package. A linked/dev or Git checkout stays in the local
+        // group; its API category is still "self" for the safety guards below.
+        const merged = category === 'self'
+          ? (row.selfUpdateable === true ? 'registry' : 'local')
+          : category === 'git' ? 'local' : category;
         const rawStatus = shownStatus(row);
         const repaired = repairSuccess(name);
         const status = repaired ? 'repaired' : rawStatus;
@@ -3193,6 +3208,7 @@ window.__ModuleLoader__.load({
         const versionIgnored = text(row.note) === 'version-ignored';
         const canUpgrade = hasNewer && !['failed', 'skipped', 'updated', 'repaired'].includes(rawStatus) && !repaired;
         const isSelf = name === 'dsh-panel-updater' || category === 'self';
+        const selfUpdateable = isSelf && row.selfUpdateable === true;
         const links = row.links || {};
         const deps = row.deps || {};
         const missing = Array.isArray(deps.missing) ? deps.missing : [];
@@ -3211,7 +3227,7 @@ window.__ModuleLoader__.load({
             : canUpgrade
               ? 'upgrade'
               : 'current';
-        return { row, index, name, category: merged, rawStatus, status, repaired, failed, total, from, to, hasNewer, note, displayNote, canUpgrade, isSelf, links, deps, missing, optionalMissing, installable, origin, blocked, needsAgent, filter };
+        return { row, index, name, category: merged, rawStatus, status, repaired, failed, total, from, to, hasNewer, note, displayNote, canUpgrade, isSelf, selfUpdateable, links, deps, missing, optionalMissing, installable, origin, blocked, needsAgent, filter };
       });
       const counts = { all: viewAll.length, upgrade: 0, problem: 0, unknown: 0, ignored: 0, current: 0 };
       for (const item of viewAll) counts[item.filter] += 1;
@@ -3421,7 +3437,7 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'dsu-set-main' }, h('div', { className: 'dsu-set-label' }, '启动时检查一次'), h('div', { className: 'dsu-set-desc' }, 'DSH 启动后在后台核对一轮，不打扰当前页面。')),
                 renderSwitch(settings.checkOnStartup !== false, () => void updateSettings({ checkOnStartup: !(settings.checkOnStartup !== false) }), saving)),
               h('div', { className: 'dsu-set' },
-                h('div', { className: 'dsu-set-main' }, h('div', { className: 'dsu-set-label' }, '发现新版本自动安装'), h('div', { className: 'dsu-set-desc' }, '只自动升级可升级的已安装插件；更新器不会改动自身。')),
+                h('div', { className: 'dsu-set-main' }, h('div', { className: 'dsu-set-label' }, '发现新版本自动安装'), h('div', { className: 'dsu-set-desc' }, '自动升级已安装的插件，也会更新 npm 安装的更新器自身并由 DSH 热重载；本地源码版不会被覆盖。')),
                 renderSwitch(settings.autoUpdate !== false, () => void updateSettings({ autoUpdate: !(settings.autoUpdate !== false) }), saving))),
             h('p', { className: 'dsu-set-note' }, '关闭「按间隔自动检查」后，只有打开面板或手动点击「立即检查」时才检查。每项更改都会即时保存；之后的检查会按新设定重新排期。')),
           h('div', { className: 'dsu-sec' },
@@ -3569,12 +3585,14 @@ window.__ModuleLoader__.load({
       };
 
       const renderRow = (item) => {
-        const { row, name, origin, category, status, rawStatus, failed, total, from, to, hasNewer, displayNote, canUpgrade, isSelf, links, missing, optionalMissing, installable, blocked, needsAgent } = item;
+        const { row, name, origin, category, status, rawStatus, failed, total, from, to, hasNewer, displayNote, canUpgrade, isSelf, selfUpdateable, links, missing, optionalMissing, installable, blocked, needsAgent } = item;
         const open = openRows.has(name);
         const busy = (action) => state.actionBusy === `${name}:${action}`;
         const repairing = busy('repair');
         const repaired = item.repaired;
         const versionIgnored = text(row.note) === 'version-ignored';
+        const canActOnSelf = !isSelf || selfUpdateable;
+        const canRetrySelf = selfUpdateable && rawStatus === 'failed' && hasNewer && text(row.note) === 'self-update-failed';
         const rollback = row.rollback && typeof row.rollback === 'object' && text(row.rollback.from) ? row.rollback : null;
         const rollbackSupported = (text(row.category) || 'registry') === 'registry';
         const rowHint = displayNote || (!isSelf && status === 'current' && rollback ? `可回滚至 ${text(rollback.from)}` : '');
@@ -3597,15 +3615,15 @@ window.__ModuleLoader__.load({
           h('span', { key: 'origin', className: 'dsu-fact' }, `来源 ${origin === 'npm' ? 'npm' : origin === 'git' ? 'git' : '本地'}`),
         ];
         const actionNodes = [];
-        if (canUpgrade && !isSelf) {
-          actionNodes.push(h('button', { key: 'up', type: 'button', className: 'dsu-act accent', disabled: anyBusy, title: `${name} → ${to}`, onClick: () => void runAction(name, 'upgrade') }, busy('upgrade') ? '正在升级…' : '升级到此版本'));
+        if ((canUpgrade || canRetrySelf) && canActOnSelf) {
+          actionNodes.push(h('button', { key: 'up', type: 'button', className: 'dsu-act accent', disabled: anyBusy, title: isSelf ? `更新到 ${to}，由 DSH 热重载新版本；失败时保留原版本` : `${name} → ${to}`, onClick: () => void runAction(name, 'upgrade') }, busy('upgrade') ? (isSelf ? '正在更新并重载…' : '正在升级…') : canRetrySelf ? '重试更新' : isSelf ? '更新并重载' : '升级到此版本'));
           actionNodes.push(h('button', { key: 'ignore-version', type: 'button', className: 'dsu-act', disabled: anyBusy, title: `忽略 ${name}@${to}；以后发布更新的版本仍会提示`, onClick: async () => {
             const outcome = await runAction(name, 'ignore-version', { version: to });
             if (outcome && outcome.ok) flash(`已忽略 ${name} 的 ${to}，以后发布更新的版本仍会提示`, 'ok');
             else if (outcome && outcome.error) flash(outcome.error, 'bad');
           } }, busy('ignore-version') ? '正在忽略…' : '忽略此版本'));
         }
-        if (versionIgnored) {
+        if (versionIgnored && canActOnSelf) {
           const held = text(row.ignoredVersion) || to;
           actionNodes.push(h('button', { key: 'restore-version', type: 'button', className: 'dsu-act accent', disabled: anyBusy, title: `恢复接收 ${name}@${held} 的升级提示`, onClick: async () => {
             const outcome = await runAction(name, 'restore-version', { version: held });
@@ -3618,7 +3636,7 @@ window.__ModuleLoader__.load({
           type: 'button',
           className: `dsu-act${rollbackView ? ' accent' : ''}`,
           disabled: isSelf || !rollbackSupported || anyBusy,
-          title: isSelf ? '更新器不操作自身，不能回滚' : !rollbackSupported ? '只有普通 npm 与 npm 别名安装可以回滚到已发布版本；本地、Git 和发布包安装没有可用的 npm 版本历史' : rollbackView ? '收起历史版本列表' : `查看 ${name} 早于 ${from || '当前版本'} 的所有已发布版本，并选择要回滚的版本`,
+          title: isSelf ? '更新器自身只支持向新版本更新，不能回滚' : !rollbackSupported ? '只有普通 npm 与 npm 别名安装可以回滚到已发布版本；本地、Git 和发布包安装没有可用的 npm 版本历史' : rollbackView ? '收起历史版本列表' : `查看 ${name} 早于 ${from || '当前版本'} 的所有已发布版本，并选择要回滚的版本`,
           'aria-expanded': Boolean(rollbackView),
           onClick: () => toggleRollbackOptions(name),
         }, busy('rollback-options') ? '正在读取版本…' : rollbackRunning ? '正在回滚…' : isSelf || !rollbackSupported ? '不可回滚' : rollbackView ? '收起回滚列表' : '回滚版本'));
@@ -3699,6 +3717,7 @@ window.__ModuleLoader__.load({
         const detail = open ? h('div', { className: 'dsu-detail' },
           text(row.description) ? h('p', { className: 'dsu-desc' }, text(row.description)) : null,
           h('div', { className: 'dsu-facts' }, factNodes),
+          isSelf && selfUpdateable ? h('div', { className: 'dsu-msg dim', style: { margin: '9px 0 0' } }, '这是 npm 安装的更新器本体：只有它可以替换自身，升级由 DSH 热重载；安装或激活失败时宿主保留原版本并在这里显示原因。本地或 Git 源码版不会自动覆盖。') : null,
           rollback ? h('div', { className: 'dsu-msg dim', style: { margin: '9px 0 0' } }, `上次通过本面板从 ${rollback.from} 更新到了 ${rollback.to}。也可以在「回滚版本」里选择其它历史版本；回滚后当前版本会被暂缓更新，可随时恢复。`) : null,
           h('div', { className: 'dsu-actrow' }, actionNodes),
           rollbackNode,

@@ -13,13 +13,27 @@
 
 ---
 
+## 1.1.8 主要变化
+
+- **npm 安装的更新器现在可以更新自己**：更新器本体不再永远停在旧版。它仍会核对 npm 上的 `dsh-panel-updater` 新版本；发现更新后可在详情里点 **「更新并重载」**，开启「发现新版本自动安装」时也会与普通插件一起自动升级自己，由 DSH 的安装事务替换版本并热重载面板，不需要手工重装，也不需要 `git pull`。顶部的 **「一键升级（N）」只批量处理其它插件**，不会把正在运行的面板夹在批处理里；更新器自身请用详情按钮或后台自动安装。更新器只替换 npm 安装的自身，**本地目录、链接和 Git 源码版仍只检查、不覆盖你的工作区**
+- **升级结果跨重载交接**：旧面板可能在新模块接管的瞬间停止接收响应，因此更新器会把这次自更新的来源版本、目标版本与阶段写入本机 profile 的 `dsh-updater-self-update.json`。接管的新实例据此确认「已更新并载入新版本」，该成功提示只消费一次；即使已经有更新版本，也会先报告本次真实结果
+- **自更新失败不会假装成「最新」**：安装或激活失败、版本文件已写入但宿主未能激活、更新在两阶段间被中断，面板都会保留原版本或明确标记异常，并在问题区显示原因与「重试更新」入口。后台不会对同一个失败版本立刻反复重装；下一次手动检查、下次计划任务或新版本发布后再正常重试，离线或 npm 撤包也不会把已记录的失败伪装成已是最新
+- **自身操作有明确边界**：npm 安装的更新器只支持向新版本更新，可以暂缓或恢复某个新版本，但不支持历史回滚，不写自身更新历史，也始终禁止卸载自身、重挂载自身扩展或给自身装依赖；本地 / Git 源码安装仍显示「不覆盖源码」
+- 完整保留 1.1.7 的任意旧版回滚、回滚后暂缓刚退版本、面板底部版本号，以及 1.1.6 的零计数筛选隐藏、单版本暂缓与四列可展开布局
+
+### 1.1.8 界面预览
+
+![npm 安装的更新器展开详情：1.1.7 → 1.1.8，可更新并重载或忽略此版本](docs/previews/v1.1.8-self-update-offer.png)
+
+*界面示意，使用只读夹具和虚构数据。查看[忽略后恢复](./docs/previews/v1.1.8-self-update-ignored.png)、[更新失败保留旧版](./docs/previews/v1.1.8-self-update-failed.png)、[加载新版本](./docs/previews/v1.1.8-self-update-updated.png)，或进入[完整预览图库](./docs/PREVIEWS.md)。*
+
 ## 1.1.7 主要变化
 
 - **回滚不再只限“上一次”**：普通 npm 安装和 npm 别名安装，展开任意插件点「回滚版本」，即可查看早于当前的**全部已发布版本**（含预发布），支持输入版本号筛选。选择目标后点「确认回滚到所选版本」才执行；不是 DSH 插件包的版本不能选。回滚由 DSH 校验并安装，失败会尝试恢复原版本，不把半成品留给你。GitHub Release 压缩包、本地目录、Git 安装不伪造版本历史，对应按钮明确显示「不可回滚」
 - **回滚后不会马上又被自动升级**：不论当前版本是不是由本面板升级来的，回滚后都会暂缓刚退掉的版本，避免后台自动更新立即装回去；在详情点「恢复此版本」即可重新接收它的更新。曾经由本面板更新过的普通 npm / 别名安装，状态下方仍直接提示上一版本可回滚
 - **面板底部显示更新器版本**：列表和分页下面显示当前**已加载**的 `dsh-panel-updater · v版本号`，方便确认桌面或网页实际运行的是哪一版
 - **状态标签只留下当前有用的分类**：数量为 0 的「可更新」「有问题」「未核对」「已忽略」不再占位置，只保留固定的「全部」与「已是最新」；对应状态出现后标签自动回来。若正在查看的零数量分类消失，会回到「全部」
-- **暂缓单个版本**：待升级的插件可在详情里点「忽略此版本」，只跳过这一个版本，以后发布更新的版本仍会提示。顶部新增「已忽略」分类；被暂缓的版本不会被自动安装，想升级时点「恢复此版本」即可
+- **暂缓单个版本**：待升级的插件可在详情里点「忽略此版本」，只跳过这一个版本，以后发布更新的版本仍会提示。顶部新增「已忽略」分类；被暂缓的版本不会被自动安装，想升级时点「恢复 <版本号>」（例如「恢复 2.0.0」）即可
 - **更新记录可在详情里核对**：经由本面板更新的普通 registry 安装和 npm 别名安装，会说明上次从哪个版本更新到了当前版本；更新记录只保存在本机，作为审计事实和上一版本提示，不再限制你能选择的历史版本范围
 - **可回滚的上一版本一眼可见**：由本面板更新且当前处于最新版时，状态下方直接提示「可回滚至旧版本」；想回退到其他历史版本或选择其他版本，点开该行使用「回滚版本」
 - **表格更清爽，操作收进详情**：列表只显示「名称 / 扩展 / 版本 / 状态」四列，不再单设「操作」列，也不在每行重复放升级、修复或卸载按钮。点插件名称、行的任意处或箭头即可展开详情，升级、忽略此版本、回滚、修复步骤、依赖诊断以及仓库 / 源 / 本地入口都在这里完成；标题栏保留「一键升级（N）」
@@ -46,7 +60,7 @@ dsh plugin add dsh-panel-updater
 
 ### 一眼看清所有插件
 
-- **按来源分组**：云端安装 / 本地链接。更新器自己也在本地列表里，但明确标注「不自动更新自身」
+- **按来源分组**：云端安装 / 本地链接。更新器自己也会出现在列表里：从 npm 安装时仍是云端 npm 来源，可以在发现新版后手动或自动更新自己；本地链接、Git 源码仍归本地来源，单独标注「不覆盖源码」，不会被 npm 包替代
 - **组内按"需要你处理"排序**：扩展加载失败 → 有可升级版本 → 缺依赖（必需或可选）→ npm 别名查不到版本（需手动升级）→ 其余安静的排后面
 - 每行默认只读四个信息列：名称与来源标签（带展开箭头）、扩展健康、版本（可升级时显示 `旧 → 新`）、状态。宽面板下四列同行对齐、留白均衡；面板较窄时自动折成两行（名称与状态在上，扩展健康与版本在下），不挤压、不重叠
 - 顶部状态标签可以直接点：固定的 **全部 / 已是最新**，以及当前数量大于 0 时出现的 **可更新 / 有问题 / 未核对 / 已忽略**；点哪个就只列哪一类，其他分组自动收起。数量降到 0 的辅助标签自动隐藏，不留下无意义的「0」
@@ -55,15 +69,17 @@ dsh plugin add dsh-panel-updater
 ### 更新，但不要打扰你
 
 - **打开面板不会触发一轮完整检查**——先读上一次的结果，秒开不卡；只有报告超过 5 分钟才会静默重查一次
-- 开启「按间隔自动检查」后，后台按你设定的间隔静默进行；再开启「发现新版本自动安装」时，发现可升级版本会直接装
+- 开启「按间隔自动检查」后，后台按你设定的间隔静默进行；再开启「发现新版本自动安装」时，发现可升级版本会直接装。npm 安装的更新器本体也适用；本地 / Git 源码不在此列
 - 想手动时：展开某个插件，在详情里点「升级到此版本」；或点标题栏的「一键升级（N）」批量处理。逐条执行并给出结果，升级成功的行会立刻显示新版本，不用等下一次检查
-- **这个版本先不升，以后的新版本照常提示**：展开待升级的插件，点「忽略此版本」即可暂缓这一个版本。它会以「已忽略」状态留在列表和「已忽略」分类里，不自动安装，也不影响同一插件的后续版本；点「恢复此版本」立即解除暂缓
-- **升级不满意可以回滚到任意更早的已发布版本**：普通 registry 安装或 npm 别名安装，展开详情点「回滚版本」，从早于当前版本的完整已发布版本列表中选一个（含预发布，可搜索版本号）。列表会标出不是 DSH 插件包的版本且不能选；确认按钮明确显示目标版本，执行前不会改动插件。回滚由 DSH 实际安装并校验；若安装失败会尝试恢复原版本并报告结果。成功后会把刚退掉的版本记入暂缓列表，避免自动更新立即装回来；以后想再升，点「恢复此版本」即可。由本面板成功更新过且当前仍处于最新版时，状态下方还会直接提示「可回滚至旧版本」
+- **这个版本先不升，以后的新版本照常提示**：展开待升级的插件，点「忽略此版本」即可暂缓这一个版本。它会以「已忽略」状态留在列表和「已忽略」分类里，不自动安装，也不影响同一插件的后续版本；点「恢复 <版本号>」立即解除暂缓。npm 安装的更新器自身也遵循同一规则
+- **升级不满意可以回滚到任意更早的已发布版本**：普通 registry 安装或 npm 别名安装，展开详情点「回滚版本」，从早于当前版本的完整已发布版本列表中选一个（含预发布，可搜索版本号）。列表会标出不是 DSH 插件包的版本且不能选；确认按钮明确显示目标版本，执行前不会改动插件。回滚由 DSH 实际安装并校验；若安装失败会尝试恢复原版本并报告结果。成功后会把刚退掉的版本记入暂缓列表，避免自动更新立即装回来；以后想再升，点「恢复 <刚回滚的版本>」即可。由本面板成功更新过且当前仍处于最新版时，状态下方还会直接提示「可回滚至旧版本」
 - **更新完成后自动刷新页面**：面板等到升级落盘、批量任务结束且没有别的操作在跑，再用一次受保护的页面重载加载新前端；不会在升级请求还没返回时抢跑，也不会因为刷新而重复提交升级。安装或卸载改变了包列表时同样刷新一次；仅修复扩展不刷新
 - **已经是最新时按钮是灰的**，不给你点没用的按钮
 - **本地安装也能追踪**：`file:` / `link:` 安装的插件，只要它的 `package.json` 指向 GitHub 仓库且该仓库发布了 Release，更新器就会查询最新的 release tag 并下载发布的 `.tgz` 来升级
 - **npm 别名也能自动升级**：`name: npm:@scope/real-package` 这种安装，查询和安装都按真实包名走，不再卡在「需手动升级」
-- **更新器会检查自己的新版**（npm 上的 `dsh-panel-updater`），但**永远不会自动替换自身**——那会让面板当场消失。想升级它自己：通过 npm 重装，或（开发模式）在仓库里 `git pull` 后重启
+- **更新器会检查并更新自己的新版**（npm 上的 `dsh-panel-updater`）：仅 npm 安装的自身可由 DSH 替换并热重载。展开自己的行，点「更新并重载」或失败后的「重试更新」；开启自动安装时会在后台完成同一升级事务。顶部批量「一键升级」不包含自身。「忽略此版本」仍可暂缓单个新版，状态会留在「已忽略」，点「恢复 <版本号>」后重新提示；自身只能向前，不提供回滚
+- **自更新不拿你的源码冒险**：只有包管理器认定为 registry 安装的更新器才允许替换自身。开发时的本地目录、`link:` 或 Git 工作区即使版本号低于 npm，也只标为当前本地版本并提示「本地或自定义安装，不覆盖源码」；要升级开发副本仍应自己拉取源码
+- **升级失败保持原版本**：更新器会先持久记录 `pending`，再交给 DSH 安装和热重载；成功后新实例报告「已更新并载入新版本」，失败或中断则在问题区解释原因并保留可用的当前进程。失败后的同一版本不自动循环重装，可点「重试更新」；当前 npm 元数据不可达时仍保留上次失败提示
 
 ### 依赖与扩展，真的会查，也能真的修
 
@@ -173,7 +189,7 @@ dsh plugin add dsh-panel-updater
 | 按间隔自动检查 | 关掉后只有打开面板或手动点才检查 | 开 |
 | 检查间隔 | 15 / 30 / 60 / 120 / 240 / 480 / 720 分钟 | 120 分钟 |
 | 启动时检查一次 | 启用间隔自检时，DSH 启动约 8 秒后先核对一轮 | 开 |
-| 发现新版本自动安装 | 关掉则只查询、不安装 | 开 |
+| 发现新版本自动安装 | 关掉则只查询、不安装；开启时也自动更新 npm 安装的更新器自身（不覆盖本地 / Git 源码） | 开 |
 | 已忽略的问题 | 面板底部可一键恢复；存在 `settings.ignored` 里 | 空 |
 | 暂缓的插件版本 | 只拦住指定的 `插件名@版本`；可在该插件详情里随时恢复；存在 `settings.ignoredVersions` 里 | 空 |
 
@@ -190,6 +206,7 @@ dsh plugin add dsh-panel-updater
 - 同步码只在你自己的设备之间传递，**不经过任何服务器**
 - 账号快照写在本机 DSH home 的更新器同步目录，不上传
 - 更新与回滚记录写在本机 `<profile>/dsh-updater-history.json`，只含插件名、版本、时间、更新类型与落盘结果，不含下载地址、凭据或账号信息
+- 自更新交接写在本机 `<profile>/dsh-updater-self-update.json`，只含来源 / 目标版本、时间、阶段、宿主回报的激活状态和截断后的错误说明，不含下载地址、凭据、路径或源码；更新器自身不写回滚历史
 
 ---
 
@@ -211,13 +228,15 @@ dsh plugin add dsh-panel-updater
 - **普通库依赖**不能作为插件安装，只给可复制的命令
 - **账号快照不是云同步**：DSH 不提供云端配置存储，快照只在本机；跨设备要么用同步码，要么把它放进同步盘
 - **回滚有边界**：普通 npm registry 与 npm 别名安装可以从 npm 可见的、早于当前版本的历史发布中选一个回滚，不要求当前版本由本面板更新。非 DSH 插件包会标成不可选；兼容性由 DSH 校验，安装失败会尝试恢复原版本。GitHub Release 资产、本地目录和 Git 安装没有可用的 npm 版本历史，不提供自动回滚；安装 / 卸载本身也不是版本回滚。已经由本面板更新且安装来源类型发生变化时，不沿用旧更新记录
-- 更新器**不会操作自身**（不自动替换），但会检查自己的新版并提示；要更新它：npm 安装用 `dsh plugin add dsh-panel-updater@latest`，开发模式在仓库里 `git pull` 后重启
+- **更新器自身只向前更新**：npm registry 安装的更新器可以手动或自动更新并热重载，但不能从面板回滚自身、卸载自身或重挂载自身扩展；失败后按问题区提示重试。本地、链接、Git 源码和 `.tgz` 安装不会被自动替换，也不伪造自更新历史
 
 ---
 
 ## English
 
 A sidebar updater for DeepSeek Harness. It reads every plugin in your profile, compares versions against npm and your configured plugin indexes, installs newer versions silently, and checks two things most tools ignore: **peer dependencies** (required vs optional) and **extension load state**. Version 1.1.7 opens version rollback to **any older published version**, not just the previous update or a version installed by this panel. For registry and npm-alias installs, expand a row and choose “Rollback versions” to browse every earlier published release (including prereleases), filter by version, select an installable target and confirm it explicitly. Non-bundle releases are marked unavailable; DSH validates and performs the install, restores the previous version on failure, and the version just backed away from is held so automatic updates do not immediately reinstall it. The footer now shows the actually loaded updater version. It keeps the 1.1.6 status filters (All and Up to date always shown; other filters only when their count is above zero), per-version holds, the rollback hint for a previous update made by the panel, and the four-column table: name/source, extension health, version and status only. There is no separate Actions column and no repeated row buttons; click a row, its name or the chevron to expand details with per-plugin actions, dependency diagnostics, repair steps and repository/source/local links. The layout adapts to the pane's own width: four balanced columns from 720px of content width, with tighter spacing below 880px, and neat two-line rows only below that. Uninstall lives in one place: the red header button enters multi-select mode and the chosen plugins still require a second confirmation; the updater never uninstalls itself. Version 1.1.2 rebuilt the panel around clickable status filters and colour-coded actions, folded background checks and sync into one sheet, added multi-address and seven verified community source presets, refreshes the page after changes, and keeps full sync codes off screen after automatically copying them to the clipboard. The list sorts by name or install time, pages 10/20/30 rows, and an unreachable plugin source offers a ready-made diagnosis prompt.
+
+Version 1.1.8 lets the npm-installed updater update **itself** safely. Expand its row and choose **Update and reload** (or **Retry update** after a failure), or enable automatic installation to let the Host replace the package and hot-reload the new module. The header's **Update all (N)** button intentionally excludes the updater itself; an npm-installed updater stays in the cloud-source group with an npm badge. Source checkouts, links, and Git installs remain read-only and are never overwritten. A small local hand-off in `dsh-updater-self-update.json` lets the newly loaded instance report success once. Failed or interrupted activation stays visible with its reason, keeps the usable previous process and offers Retry update instead of claiming the updater is current; the same failed release is not retried in a tight automatic loop. Choose **Ignore this version** to hold one offered release of the updater; it moves to the Ignored filter and offers **Restore <version>**, while newer releases are still offered normally. The updater never rolls back, uninstalls, remounts, installs dependencies for, or records rollback history for itself.
 
 Colours follow the theme rather than fighting it: surfaces, text, borders and the accent all come from the theme's own tokens, with a fallback for each, and the light/dark fallback is picked at runtime from the theme's body-text luminance. Status colours are deliberately **not** themeable — an error is red and a warning is orange in every theme.
 
