@@ -1,13 +1,20 @@
-# 更新器 · dsh-panel-updater
+<div align="center">
+  <img src="./docs/assets/readme-banner.svg" width="920" alt="dsh-panel-updater — 该更新的更新，该保留的保留。">
+  <h1>dsh-panel-updater</h1>
+  <p><strong>DeepSeek Harness 的侧栏更新器：看清版本、依赖和扩展；每一次操作，都留下可验证的退路。</strong></p>
+  <p>
+    <a href="./README.md"><strong>简体中文</strong></a> · <a href="./README.en.md">English</a>
+  </p>
+  <p>
+    <a href="https://www.npmjs.com/package/dsh-panel-updater"><img src="https://img.shields.io/npm/v/dsh-panel-updater?style=flat-square&logo=npm&color=2563eb" alt="npm 版本"></a>
+    <a href="https://github.com/setoya/dsh-panel-updater/releases/latest"><img src="https://img.shields.io/github/v/release/setoya/dsh-panel-updater?style=flat-square&label=release&color=8b5cf6" alt="GitHub Release"></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/github/license/setoya/dsh-panel-updater?style=flat-square&color=22c55e" alt="MIT 许可证"></a>
+    <a href="https://github.com/setoya/dsh-panel-updater"><img src="https://img.shields.io/github/stars/setoya/dsh-panel-updater?style=flat-square&logo=github&label=stars&color=7c3aed" alt="GitHub 星标"></a>
+    <a href="https://dshopen.org/zh/plugins/dsh-panel-updater/"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fdshopen.polang.workers.dev%2Fbadge%2Fdsh-panel-updater.json&amp;style=flat-square" alt="开放插件市场"></a>
+  </p>
+</div>
 
-> DeepSeek Harness 的侧栏更新器：能更新、能修好，也能带着可校验的本地恢复点安全后退。
-
-[![npm](https://img.shields.io/npm/v/dsh-panel-updater?color=2563eb&logo=npm)](https://www.npmjs.com/package/dsh-panel-updater)
-[![license](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-7c3aed)](https://github.com/deepseek-ai)
-[![开放插件市场](https://img.shields.io/endpoint?url=https%3A%2F%2Fdshopen.polang.workers.dev%2Fbadge%2Fdsh-panel-updater.json)](https://dshopen.org/zh/plugins/dsh-panel-updater/)
-
-装到十几个插件之后，麻烦的其实只有三件事：**谁该更新**、**为什么不工作了**、**换台电脑怎么搬过去**。更新器把这三件事收进一个面板。
+装到十几个插件之后，麻烦的其实只有三件事：**谁该更新**、**为什么不工作了**、**换台电脑怎么搬过去**。更新器把这三件事收进一个面板，给每次改动留下可校验的本地恢复点，也会在 DSH 升级后帮你检查哪些扩展需要修复。
 
 > This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
 

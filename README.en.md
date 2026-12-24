@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./docs/assets/readme-banner.svg" width="920" alt="dsh-panel-updater — an updater that can safely update itself">
+  <img src="./docs/assets/readme-banner-en.svg" width="920" alt="dsh-panel-updater — Update with confidence. Keep a way back.">
   <h1>dsh-panel-updater</h1>
   <p><strong>The DeepSeek Harness sidebar updater: see what each plugin needs, update safely, repair what is broken, and carry your setup to another device.</strong></p>
   <p>
@@ -16,7 +16,7 @@
 
 > Illustrations are not live status from your machine. Read the [contributing guide](./CONTRIBUTING.en.md), [security policy](./SECURITY.en.md), [MIT license](./LICENSE), and [v1.2.0 release notes](./docs/releases/v1.2.0.md).
 
-`dsh-panel-updater` is a sidebar panel for DeepSeek Harness (DSH). It reads the plugins installed in your profile, compares their versions with npm and the plugin indexes you configure, and handles the parts ordinary updaters often miss: **required versus optional peer dependencies**, actual **extension load state**, bounded rollback, and a safe way for the updater to update itself.
+`dsh-panel-updater` is a sidebar panel for DeepSeek Harness (DSH). It reads the plugins installed in your profile, compares their versions with npm and the plugin indexes you configure, and handles the parts ordinary updaters often miss: **verified local restore points and automatic recovery**, **required versus optional peer dependencies**, actual **extension load state**, bounded rollback, and a safe way for the updater to update itself.
 
 ## What's new in 1.2.0
 

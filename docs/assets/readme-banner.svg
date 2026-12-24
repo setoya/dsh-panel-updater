@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="title desc">
   <title id="title">dsh-panel-updater — 该更新的更新，该保留的保留。</title>
-  <desc id="desc">A graphite technical-notebook banner in the updater's own periwinkle and mint palette. A large handoff dial uses the updater's circular-arrow mark. Two labels explain that the new module takes over while the old process remains available on failure. The illustration is not live status.</desc>
+  <desc id="desc">A graphite technical-notebook banner for dsh-panel-updater 1.2.0 in periwinkle and mint. Headlines read 该更新的更新，该保留的保留。 and 看清版本、依赖和扩展；每一次操作，都留下可验证的退路。 Four tabs name verified restore points, automatic failure fallback, npm self-update and extension repair. The dial uses the updater's circular-arrow mark, with labels for the new version being active and a verified fallback. The illustration is not live status.</desc>
   <defs>
     <pattern id="dotgrid" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1.05" fill="#738bac" opacity="0.28"/>
@@ -21,33 +21,29 @@
     <text x="68" y="62" font-family="'Cascadia Mono', Consolas, 'Courier New', monospace" font-size="14" font-weight="600" letter-spacing="2.4" fill="#9fb3ff">DSH / PLUGIN FIELD NOTES</text>
     <text x="61" y="143" font-size="66" font-weight="800" letter-spacing="-2.2" fill="#f2f6fb">dsh-panel-updater</text>
     <text x="65" y="206" font-size="35" font-weight="700" letter-spacing="0.2" fill="#b9c7ff">该更新的更新，该保留的保留。</text>
-    <text x="66" y="247" font-size="20" font-weight="400" fill="#a9b8ca">看清版本、依赖和扩展；每一次操作，都留有退路。</text>
+    <text x="66" y="247" font-size="20" font-weight="400" fill="#a9b8ca">看清版本、依赖和扩展；每一次操作，都留下可验证的退路。</text>
 
     <!-- Small, index-card feature tabs rather than glossy pills. -->
     <g font-size="16" font-weight="600" fill="#dbe6f3">
-      <rect x="66" y="292" width="134" height="38" rx="8" fill="#16212e" stroke="#34465c" stroke-width="1.25"/>
-      <rect x="82" y="307" width="7" height="7" rx="1.5" fill="#a9baff"/>
-      <text x="98" y="317">npm 自更新</text>
+      <rect x="66" y="292" width="144" height="38" rx="8" fill="#16212e" stroke="#34465c" stroke-width="1.25"/>
+      <rect x="82" y="307" width="7" height="7" rx="1.5" fill="#67d9af"/>
+      <text x="98" y="317">校验恢复点</text>
 
-      <rect x="210" y="292" width="118" height="38" rx="8" fill="#16212e" stroke="#34465c" stroke-width="1.25"/>
-      <rect x="226" y="307" width="7" height="7" rx="1.5" fill="#86a6ff"/>
-      <text x="242" y="317">任意回滚</text>
+      <rect x="222" y="292" width="160" height="38" rx="8" fill="#16212e" stroke="#34465c" stroke-width="1.25"/>
+      <rect x="238" y="307" width="7" height="7" rx="1.5" fill="#f2c36b"/>
+      <text x="254" y="317">失败自动兜底</text>
 
-      <rect x="338" y="292" width="136" height="38" rx="8" fill="#16212e" stroke="#34465c" stroke-width="1.25"/>
-      <rect x="354" y="307" width="7" height="7" rx="1.5" fill="#f2c36b"/>
-      <text x="370" y="317">单版本暂缓</text>
+      <rect x="394" y="292" width="144" height="38" rx="8" fill="#16212e" stroke="#34465c" stroke-width="1.25"/>
+      <rect x="410" y="307" width="7" height="7" rx="1.5" fill="#a9baff"/>
+      <text x="426" y="317">npm 自更新</text>
 
-      <rect x="484" y="292" width="118" height="38" rx="8" fill="#16212e" stroke="#34465c" stroke-width="1.25"/>
-      <rect x="500" y="307" width="7" height="7" rx="1.5" fill="#67d9af"/>
-      <text x="516" y="317">修复扩展</text>
-
-      <rect x="612" y="292" width="136" height="38" rx="8" fill="#16212e" stroke="#34465c" stroke-width="1.25"/>
-      <rect x="628" y="307" width="7" height="7" rx="1.5" fill="#80d6ee"/>
-      <text x="644" y="317">跨设备同步</text>
+      <rect x="550" y="292" width="124" height="38" rx="8" fill="#16212e" stroke="#34465c" stroke-width="1.25"/>
+      <rect x="566" y="307" width="7" height="7" rx="1.5" fill="#86a6ff"/>
+      <text x="582" y="317">扩展修复</text>
     </g>
     <!-- Footer metadata shares one baseline with the release tag: quiet, straight and inside the frame. -->
     <text x="66" y="369" font-size="13.5" letter-spacing="0.35" fill="#8396ad">界面示意 · 非实时状态</text>
-    <text x="1134" y="369" text-anchor="end" font-family="'Cascadia Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="600" letter-spacing="1.5" fill="#94a9c5">SELF-UPDATE / v1.1.8</text>
+    <text x="1134" y="369" text-anchor="end" font-family="'Cascadia Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="600" letter-spacing="1.5" fill="#94a9c5">SAFE UPDATE / v1.2.0</text>
   </g>
 
   <!-- Handoff dial: the updater's own mark, drawn from its SVG paths. -->
@@ -64,13 +60,13 @@
 
     <!-- Two outcomes of one hand-off, deliberately unequal and offset. -->
     <g font-family="'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="600">
-      <rect x="1002" y="51" width="142" height="38" rx="8" fill="#12251f" stroke="#2e6b58" stroke-width="1.5"/>
-      <circle cx="1020" cy="70" r="4" fill="#67d9af"/>
-      <text x="1033" y="76" fill="#baf3da">新模块接管</text>
+      <rect x="970" y="51" width="142" height="38" rx="8" fill="#12251f" stroke="#2e6b58" stroke-width="1.5"/>
+      <circle cx="988" cy="70" r="4" fill="#67d9af"/>
+      <text x="1001" y="76" fill="#baf3da">新版本生效</text>
 
-      <rect x="782" y="307" width="178" height="38" rx="8" fill="#282115" stroke="#76572d" stroke-width="1.5"/>
-      <circle cx="800" cy="326" r="4" fill="#f2c36b"/>
-      <text x="813" y="332" fill="#f6dcaa">旧进程继续兜底</text>
+      <rect x="800" y="307" width="178" height="38" rx="8" fill="#282115" stroke="#76572d" stroke-width="1.5"/>
+      <circle cx="818" cy="326" r="4" fill="#f2c36b"/>
+      <text x="831" y="332" fill="#f6dcaa">校验恢复点保底</text>
     </g>
 
   </g>
