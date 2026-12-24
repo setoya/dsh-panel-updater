@@ -1,8 +1,8 @@
 {
   "author": "setoya",
   "description": {
-    "en": "Modern sidebar updater with a clean four-column plugin table: name and source, extension health, version and status. Click any row to expand its description, version controls and per-plugin actions; there is no separate Actions column and no repeated row buttons. Registry and npm-alias installs can roll back to any older published bundle version, with explicit confirmation, a guarded restore on failure and a hold on the version just left. Hold one offered release and restore it later without blocking newer releases. The npm-installed updater can now update itself: choose Update and reload on its row (or enable automatic installation) and DSH replaces the package and hot-reloads the new module; a local hand-off reports success once, failed activation keeps the previous process and shows why, and local or Git source checkouts are never overwritten. The updater itself is upgrade-only, can be held or restored, and is never removed by the panel. Inspect dependency diagnostics, repair dependencies or extensions, and see the loaded updater version in the footer. The header Uninstall button opens multi-select mode with a second confirmation. Scheduled background checks and masked, auto-copied sync codes live in one settings sheet. Manage plugin sources with multiple addresses and seven community presets; track GitHub releases and npm aliases; follow the theme palette while keeping status colours red, amber and green.",
-    "zh": "新版侧栏更新器：清爽的四列插件表只显示名称与来源、扩展健康、版本、状态；点击任意行即可展开简介、版本操作和逐条操作，不单设操作列、不在每行重复摆按钮。普通 npm registry 与 npm 别名安装可从早于当前的全部已发布版本中选择目标回滚，含预发布并支持筛选；不是 DSH 插件包的版本不可选，失败会尝试恢复原版本，回滚后暂缓刚退掉的版本。可忽略单个提议版本，稍后恢复，不影响更新的版本继续提示。npm 安装的更新器现在能更新自己：在自己的行点「更新并重载」（或开启自动安装），由 DSH 替换包并热重载新模块；本机一次性交接会确认成功，失败或激活失败时保留原进程并说明原因，本地或 Git 源码永远不会被覆盖。更新器自身只能向前更新，可暂缓或恢复单个新版，且面板始终禁止卸载自己。还支持依赖诊断与一键修复扩展或依赖，并在面板最底部显示实际加载的更新器版本。顶部统一入口进入批量卸载模式，二次确认后执行。后台自检与自动复制、掩码显示的同步码收进一个设置浮层。支持多地址和七个社区预设管理插件源，云端与本地插件都能定位安装目录，可追踪 GitHub Release 与 npm 别名升级；配色跟随主题，状态色固定为红/橙/绿。"
+    "en": "Modern sidebar updater with a clean four-column plugin table: name and source, extension health, version and status. Click a row to expand its description, controls and per-plugin actions. Registry and npm-alias installs can roll back to any earlier published bundle, hold one offered version, or keep checksummed local restore points containing package files, a SHA-256 manifest, sanitized source metadata and package-related profile declarations. Eligible updates and rollbacks save a point first; failures try recovery, and manual restore backs up the current version before reverify-and-install with a verified local-file fallback. Points stay local and bounded, exclude credentials, sessions and plugin data, and are not whole-profile snapshots. The npm-installed updater safely updates and reloads itself, reports real success or failure and offers retry; local or Git sources are never overwritten. Inspect dependencies and extensions, repair them, locate installs, uninstall in confirmed batches, manage npm/GitHub release sources and presets, follow the theme while keeping stable status colors, and use masked auto-copied sync codes or local account snapshots.",
+    "zh": "现代侧栏更新器，四列清爽插件表：名称与来源、扩展健康、版本、状态；点击任意行展开简介、控件和逐条操作。普通 npm 与 npm 别名安装可回滚到任意更早的已发布 DSH 包，也可暂缓一个提议版本；并为普通 npm、别名和 Release 归档插件保留本机校验型恢复点，包含已安装文件、逐文件 SHA-256 清单、脱敏来源元数据及与该次包操作相关的 profile 声明文件。更新或回滚前自动留点，失败先尝试恢复；手动还原前也会备份当前版本，重新校验后交给 DSH 重装，必要时使用校验通过的本地文件兜底。恢复点不上传、有容量和保留上限，不含凭据、会话或插件数据，不是整个 profile 的事务快照。npm 安装的更新器可手动或自动更新并热重载自身，确认真正成功，失败保留旧进程并解释原因；本地与 Git 源码永远不会被覆盖。还支持扩展/依赖诊断与修复、本地定位、顶部批量确认卸载、多地址插件源与七个社区预设、GitHub Release 与 npm 别名跟踪、主题自适应及稳定状态色、遮罩且自动复制的同步码和本机账号快照。"
   },
   "versions": [
     {
@@ -10,7 +10,51 @@
         "registry": "https://registry.npmjs.org/",
         "type": "npm"
       },
-      "publishTimestamp": 1797347571,
+      "publishTimestamp": 1798120046,
+      "version": "1.2.0",
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0"
+      }
+    },
+    {
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
+      "publishTimestamp": 1798115264,
+      "version": "1.1.8",
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0"
+      }
+    },
+    {
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
+      "publishTimestamp": 1798112890,
+      "version": "1.1.7",
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0"
+      }
+    },
+    {
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
+      "publishTimestamp": 1798031617,
+      "version": "1.1.2",
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0"
+      }
+    },
+    {
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
+      "publishTimestamp": 1797347834,
       "version": "1.1.1",
       "engines": {
         "dsh": ">=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0"
@@ -21,7 +65,7 @@
         "registry": "https://registry.npmjs.org/",
         "type": "npm"
       },
-      "publishTimestamp": 1797316014,
+      "publishTimestamp": 1797316225,
       "version": "1.1.0",
       "engines": {
         "dsh": ">=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0"
@@ -32,29 +76,7 @@
         "registry": "https://registry.npmjs.org/",
         "type": "npm"
       },
-      "publishTimestamp": 1797314604,
-      "version": "1.0.10",
-      "engines": {
-        "dsh": ">=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0"
-      }
-    },
-    {
-      "source": {
-        "registry": "https://registry.npmjs.org/",
-        "type": "npm"
-      },
-      "publishTimestamp": 1797314319,
-      "version": "1.0.9",
-      "engines": {
-        "dsh": ">=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0"
-      }
-    },
-    {
-      "source": {
-        "registry": "https://registry.npmjs.org/",
-        "type": "npm"
-      },
-      "publishTimestamp": 1796103838,
+      "publishTimestamp": 1796104476,
       "version": "1.0.8",
       "engines": {
         "dsh": ">=0.2.2-rc.1 <0.3.0"
@@ -65,7 +87,7 @@
         "registry": "https://registry.npmjs.org/",
         "type": "npm"
       },
-      "publishTimestamp": 1795704083,
+      "publishTimestamp": 1795704452,
       "version": "1.0.7",
       "engines": {
         "dsh": ">=0.2.2-rc.1 <0.3.0"
@@ -76,7 +98,7 @@
         "registry": "https://registry.npmjs.org/",
         "type": "npm"
       },
-      "publishTimestamp": 1795703843,
+      "publishTimestamp": 1795703244,
       "version": "1.0.6",
       "engines": {
         "dsh": ">=0.2.2-rc.1 <0.3.0"
@@ -87,33 +109,66 @@
         "registry": "https://registry.npmjs.org/",
         "type": "npm"
       },
-      "publishTimestamp": 1795673864,
+      "publishTimestamp": 1795698281,
       "version": "1.0.5",
       "engines": {
         "dsh": ">=0.2.2-rc.1 <0.3.0"
       }
     },
     {
-      "engines": {
-        "dsh": ">=0.2.2-rc.1 <0.3.0"
-      },
       "source": {
         "registry": "https://registry.npmjs.org/",
         "type": "npm"
       },
-      "version": "1.0.1",
-      "publishTimestamp": 1795232950
+      "publishTimestamp": 1795419402,
+      "version": "1.0.4",
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.3.0"
+      }
     },
     {
-      "engines": {
-        "dsh": ">=0.2.2-rc.1 <0.3.0"
-      },
       "source": {
         "registry": "https://registry.npmjs.org/",
         "type": "npm"
       },
+      "publishTimestamp": 1795417075,
+      "version": "1.0.3",
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.3.0"
+      }
+    },
+    {
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
+      "publishTimestamp": 1795330519,
+      "version": "1.0.2",
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.3.0"
+      }
+    },
+    {
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
+      "publishTimestamp": 1795261750,
+      "version": "1.0.1",
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.3.0"
+      }
+    },
+    {
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
+      "publishTimestamp": 1795260664,
       "version": "1.0.0",
-      "publishTimestamp": 1795231864
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.3.0"
+      }
     }
   ],
   "name": "dsh-panel-updater",
@@ -134,7 +189,10 @@
       "plugin-manager",
       "updater",
       "dependencies",
-      "sync"
+      "sync",
+      "restore-points",
+      "rollback",
+      "backup"
     ],
     "sortKeys": {},
     "labels": []

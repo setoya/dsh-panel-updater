@@ -10,23 +10,32 @@
     <a href="https://github.com/setoya/dsh-panel-updater/releases/latest"><img src="https://img.shields.io/github/v/release/setoya/dsh-panel-updater?style=flat-square&label=release&color=8b5cf6" alt="GitHub release"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/github/license/setoya/dsh-panel-updater?style=flat-square&color=22c55e" alt="MIT license"></a>
     <a href="https://github.com/setoya/dsh-panel-updater"><img src="https://img.shields.io/github/stars/setoya/dsh-panel-updater?style=flat-square&logo=github&label=stars&color=7c3aed" alt="GitHub stars"></a>
-    <a href="https://dshopen.org/zh/plugins/dsh-panel-updater/"><img src="https://img.shields.io/badge/dshopen-plugin%20market-2563eb?style=flat-square" alt="dshopen plugin market"></a>
+    <a href="https://dshopen.org/zh/plugins/dsh-panel-updater/"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fdshopen.polang.workers.dev%2Fbadge%2Fdsh-panel-updater.json&amp;style=flat-square" alt="dshopen plugin market"></a>
   </p>
 </div>
 
-> Illustrations are not live status from your machine. Read the [contributing guide](./CONTRIBUTING.en.md), [security policy](./SECURITY.en.md), [MIT license](./LICENSE), and [v1.1.8 release notes](./docs/releases/v1.1.8.md).
+> Illustrations are not live status from your machine. Read the [contributing guide](./CONTRIBUTING.en.md), [security policy](./SECURITY.en.md), [MIT license](./LICENSE), and [v1.2.0 release notes](./docs/releases/v1.2.0.md).
 
 `dsh-panel-updater` is a sidebar panel for DeepSeek Harness (DSH). It reads the plugins installed in your profile, compares their versions with npm and the plugin indexes you configure, and handles the parts ordinary updaters often miss: **required versus optional peer dependencies**, actual **extension load state**, bounded rollback, and a safe way for the updater to update itself.
 
-## What's new in 1.1.8
+## What's new in 1.2.0
+
+- **A checksummed restore point before changes.** Eligible npm, npm-alias, and GitHub Release archive installs save installed package files, a per-file SHA-256 manifest, version/source metadata, and package-related profile declaration files before an update or rollback. A successful update can be followed by another later; a failed update first tries to restore the saved point. A local verified-file fallback handles package-manager restore failure and reports when a restart is needed.
+- **Restore, restore again, or discard deliberately.** The row shows how many restore points are available. Expand the details to inspect the previous/target version, size, file count, time, status, and declaration snapshots, or save a manual point. Restoring first backs up the current version. Points are verified again before any files are touched; damaged or in-use backups are not silently deleted. Up to eight per plugin are kept, with file-count, per-package, and total-size limits.
+- **Local, bounded, and honest about scope.** Restore points live only under `<profile>/dsh-updater-checkpoints`, with credential-bearing source URLs stripped. They do not contain sessions, credentials, plugin data, user documents, or other plugins' packages. They are verified backups, not whole-profile transactions: the file fallback can restore declaration snapshots and may overwrite concurrent edits to those declarations. Local directories, links, Git/URL installs, and the self-updater do not receive restore points.
+- **1.1.8 and 1.1.7 remain.** The npm-installed updater can still safely update and reload itself, report real failure and retry, hold or restore a single offered version, and ordinary registry/alias installs still support confirmed arbitrary-version rollback.
+
+![Fictional restore-point panel listing a restorable and a previously restored point](./docs/previews/v1.2.0-restore-points.png)
+
+The preview is a read-only fixture with fictional data. The Chinese [README](./README.md) and [preview gallery](./docs/PREVIEWS.md) include the same illustration.
+
+### 1.1.8: safe self-update
 
 - **The npm-installed updater updates itself.** Discover a newer release, expand its own row and choose **Update and reload**, or enable automatic installation. DSH replaces the package and hot-reloads the new module. The header **Update all** button deliberately excludes the updater itself; use its own action or let the background run update it. Local directories, links, Git checkouts and tarball installs are never overwritten.
 - **Success follows the new module across reload.** The old page may lose its response when a new module takes over. A local hand-off in `dsh-updater-self-update.json` records source/target versions and stage so the new instance reports **Updated and running the new version** exactly once.
 - **Failure stays honest and usable.** Install errors, rejected activation, and an interruption between phases stay visible with the reason and a **Retry update** entry. The working old process keeps serving. The same failed version is not retried in a tight automatic loop; a manual check, the next scheduled run, or a newer release can try again.
 - **The self-update boundary is explicit.** A registry-installed updater can hold one offered release with **Ignore this version** and later **Restore &lt;version&gt;**. It is upgrade-only: it cannot roll back itself, uninstall itself, remount its own extensions, install its own dependencies, or write self rollback history.
-- **1.1.7 capabilities remain.** Ordinary npm and npm-alias installs can roll back to any older published bundle version, with search, validation, explicit confirmation, recovery on failure, and a hold on the version just left. The footer reports the loaded updater version.
-
-### Illustrated self-update flow
+- **1.1.7 capabilities remain.** Ordinary npm and npm-alias installs can roll back to any older published bundle version, with search, validation, explicit confirmation, recovery on failure, and a hold on the version just left. The footer reports the version loaded in the current process. When the package on disk has already been upgraded but this process has not loaded it yet, the footer shows both — **Installed vNEW · Running vOLD · restart DSH to load** — instead of reporting the stale running version as the only version.
 
 The images below are read-only fixtures with fictional versions, profile paths and actions. They demonstrate states and entry points; they do not replace the running updater or prove an installation happened on your machine.
 
@@ -59,8 +68,10 @@ Requires DSH `>=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0`; supports desktop 
 - Opening the panel first shows the saved report without blocking. A full silent re-check runs only when there is no report or it is older than five minutes.
 - When scheduled background checks are enabled, they run quietly at the chosen interval. With automatic installation enabled, eligible updates are installed in sequence. The npm-installed updater participates in the same transaction; local and Git sources do not.
 - To act manually, expand a plugin and choose **Upgrade to this version**, or use **Update all** in the header. Results appear as each operation lands rather than waiting for another check.
+- **Batch progress and cooperative stop.** While Update all is running, a banner shows the number of settled items, the plugin currently being processed, and **Stop after current**. The package operation already in flight (including its failure recovery) is never killed; once it finishes or is restored, remaining plugins stay on their old versions and keep their upgrade offers. Start Update all again later to process only what is left.
 - **Ignore one offered version** without blocking future releases. The row remains visible as Ignored, is skipped by automatic installation, and offers **Restore &lt;version&gt;** to accept that release again.
 - **Roll back ordinary npm or npm-alias installs to any older published bundle version**, including prereleases. Expand a row, open the historical version picker and filter by version if desired. Non-bundle releases are marked unavailable. The confirm button names the chosen version; DSH validates and installs it. On failure the updater tries to restore the previous version. A successful rollback holds the version just left so automatic updates do not immediately reinstall it.
+- **Keep and restore verified local checkpoints.** Eligible registry, npm-alias, and GitHub Release archive installs offer **Save restore point** before changes; single, automatic, **Update all** batch, and rollback paths save one too. A failed batch item is restored independently and records its recovery mode, while the remaining items continue. **Restore this version** verifies the backup again, backs up the current version first, reinstalls through DSH, and checks the installed version. A previously restored point remains available for another restore. Deleting a point affects only that local backup.
 - **Updated and loaded** is different from “the install request returned”. After an update, rollback, install or uninstall changes the package set, the panel refreshes once after the operation is persisted and no other action is running. Extension repair refreshes only local load state.
 - **The updater checks itself.** Only when the package manager identifies it as a registry install can it be replaced by DSH and reloaded. Its own row shows update/reload, retry, ignore/restore and explicit no-rollback boundaries. A local, linked or Git development copy shows a local/custom-install note and is not overwritten even if npm has a newer version.
 
@@ -153,6 +164,7 @@ Stored keys: `autoCheck`, `autoUpdate`, `checkOnStartup`, `intervalMinutes`, `ig
 - Opening a local path is restricted to the current profile, DSH home, and the actual local `file:`/`link:` install location. Paths must pass the allowlist; network-share paths are rejected.
 - Sync codes travel directly between your devices and are not uploaded. Account snapshots stay local; using a synced folder is your choice.
 - `<profile>/dsh-updater-history.json` stores only plugin name, versions, time, operation type and outcome — no download URLs, credentials or account data.
+- `<profile>/dsh-updater-checkpoints` contains installed package files, SHA-256 manifests, sanitized version/source metadata, and snapshots of the involved profile declaration files (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `cordis.yml`, `cordis.patch.yml`). Credentials in source URLs are stripped. Nothing is uploaded. Defaults bound a plugin to eight points, one package to 256 MiB, all points to 512 MiB, and per-package backup enumeration to 30,000 files.
 - `<profile>/dsh-updater-self-update.json` stores only source/target versions, timestamps, phase, reported activation result and a truncated error explanation. It contains no download URL, token, secret, or source path. The updater does not record rollback history for itself.
 - Please report suspected vulnerabilities privately according to [SECURITY.en.md](./SECURITY.en.md). Never include live credentials or private machine data in a public issue.
 
@@ -171,6 +183,7 @@ Stored keys: `autoCheck`, `autoUpdate`, `checkOnStartup`, `intervalMinutes`, `ig
 - **Plain libraries** cannot be installed as DSH plugins; the updater provides a copyable command instead.
 - **Account snapshots are not cloud sync.** DSH has no cloud configuration storage. Use a sync code or place the local snapshot in a folder you synchronize yourself.
 - **Rollback boundaries:** ordinary registry and npm-alias installs can choose any earlier published DSH bundle visible on npm. GitHub release assets, directories and Git installs have no npm version history to roll back through. Install/uninstall alone is not a rollback. A changed installation source does not reuse stale update history.
+- **Restore points are not system snapshots:** only ordinary npm, npm-alias, and Release archive packages are eligible, subject to size, count, and retention bounds. DSH's package manager remains the primary path for changing a package. Verified file fallback is used only after package-manager recovery fails; it can restore declaration files and overwrite concurrent edits to those same declarations, but does not restore other plugins, sessions, credentials, or plugin runtime data. A result that needs a restart stays visible. Points marked `needs-recovery` are protected from automatic rotation.
 - **Self-update is forward-only:** an npm-installed updater may replace itself via DSH and can hold/restore an offered release, but cannot roll back, uninstall, remount or install dependencies for itself. Local, linked, Git and `.tgz` installations are never auto-replaced. A failed version stays visible with a bounded retry path rather than silently becoming “up to date”.
 
 ## Contributing and license

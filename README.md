@@ -1,26 +1,32 @@
-<div align="center">
-  <img src="./docs/assets/readme-banner.svg" width="920" alt="dsh-panel-updater — 更新器，也能安全地更新自己">
-  <h1>dsh-panel-updater</h1>
-  <p><strong>DeepSeek Harness 的侧栏更新器：看清每个插件，安全更新，出问题能修，换台设备也能带走。</strong></p>
-  <p>
-    <a href="./README.md"><strong>简体中文</strong></a> · <a href="./README.en.md">English</a>
-  </p>
-  <p>
-    <a href="https://www.npmjs.com/package/dsh-panel-updater"><img src="https://img.shields.io/npm/v/dsh-panel-updater?style=flat-square&logo=npm&color=2563eb" alt="npm version"></a>
-    <a href="https://github.com/setoya/dsh-panel-updater/releases/latest"><img src="https://img.shields.io/github/v/release/setoya/dsh-panel-updater?style=flat-square&label=release&color=8b5cf6" alt="GitHub release"></a>
-    <a href="./LICENSE"><img src="https://img.shields.io/github/license/setoya/dsh-panel-updater?style=flat-square&color=22c55e" alt="MIT license"></a>
-    <a href="https://github.com/setoya/dsh-panel-updater"><img src="https://img.shields.io/github/stars/setoya/dsh-panel-updater?style=flat-square&logo=github&label=stars&color=7c3aed" alt="GitHub stars"></a>
-    <a href="https://dshopen.org/zh/plugins/dsh-panel-updater/"><img src="https://img.shields.io/badge/dshopen-plugin%20market-2563eb?style=flat-square" alt="dshopen 开放插件市场"></a>
-  </p>
-</div>
+# 更新器 · dsh-panel-updater
 
-> 界面示意图不等于你的本机状态。本项目的[贡献指南](./CONTRIBUTING.md)、[安全策略](./SECURITY.md)、[MIT 许可证](./LICENSE)与[发布说明](./docs/releases/v1.1.8.md)都可以直接点击查看。
+> DeepSeek Harness 的侧栏更新器：能更新、能修好，也能带着可校验的本地恢复点安全后退。
+
+[![npm](https://img.shields.io/npm/v/dsh-panel-updater?color=2563eb&logo=npm)](https://www.npmjs.com/package/dsh-panel-updater)
+[![license](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
+[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-7c3aed)](https://github.com/deepseek-ai)
+[![开放插件市场](https://img.shields.io/endpoint?url=https%3A%2F%2Fdshopen.polang.workers.dev%2Fbadge%2Fdsh-panel-updater.json)](https://dshopen.org/zh/plugins/dsh-panel-updater/)
 
 装到十几个插件之后，麻烦的其实只有三件事：**谁该更新**、**为什么不工作了**、**换台电脑怎么搬过去**。更新器把这三件事收进一个面板。
 
 > This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
 
 ---
+
+## 1.2.0 主要变化
+
+- **升级前先留一条真正可用的退路**：对普通 npm registry 安装、npm 别名安装和 GitHub Release 归档安装，更新或回滚前自动在本地保存恢复点。每份恢复点包含已安装插件的文件、逐文件 SHA-256 清单、版本与来源元数据，以及该次包操作涉及的 profile 声明文件；列表里直接显示可用恢复点数量，展开插件即可查看版本、文件数、大小、时间与状态
+- **失败有第二道防线**：单次升级、自动更新、一键批量升级或回滚失败时，先尝试用该项刚保存的恢复点还原；批量任务会记录每一项的恢复结果，单个失败不阻止其余项目继续。恢复时重新计算文件哈希，不会把同名但已损坏或被动过的备份当作成功；能由 DSH 重装时走包管理器，重装失败时使用校验通过的本地文件兜底并核对磁盘版本，必要时明确提示需要刷新或重启。正在使用、已损坏或尚未准备好恢复的备份不会被悄悄删除
+- **手动恢复也可以反向保底**：每个可用恢复点都能点「还原到此版本」；还原前会先给当前版本保存新的恢复点，所以“退一步”本身也能再退回。还原成功后保留当前版本可选的旧版回退列表，恢复点与普通回滚互不冲突；每个插件最多保留 8 个恢复点，超出上限的旧点会被清理
+- **知道它备份了什么，也知道它没备份什么**：恢复点只在本机 profile 的 `dsh-updater-checkpoints` 目录里，不联网、不含会话、凭据、用户文档或任意插件运行数据。它是受校验的本地备份与恢复机制，**不是对整个 profile 或外部数据的事务快照**；如果只能用文件兜底恢复配置声明，可能回退同一时刻其它配置改动，界面和文档都会明确说明这条边界
+- **不滥用到不该备份的地方**：本地目录、链接源码、Git 安装和普通 URL 安装不会被包装成“可恢复点”；npm 安装的更新器自更新仍只向前更新，由一次性重载交接与失败重试保护，不给自身写伪回滚点
+- 完整保留 1.1.8 的 npm 自更新与失败重试、1.1.7 的任意旧版回滚与已加载版本页脚，以及更早的版本暂缓、状态筛选与四列可展开布局
+
+### 1.2.0 界面预览
+
+![恢复点面板：行内提示可回滚至 4.5.2 · 2 个恢复点，展开可还原、删除或再次还原](docs/previews/v1.2.0-restore-points.png)
+
+*界面示意，使用只读夹具和虚构数据，不代表当前机器的安装状态。*
 
 ## 1.1.8 主要变化
 
@@ -40,7 +46,7 @@
 
 - **回滚不再只限“上一次”**：普通 npm 安装和 npm 别名安装，展开任意插件点「回滚版本」，即可查看早于当前的**全部已发布版本**（含预发布），支持输入版本号筛选。选择目标后点「确认回滚到所选版本」才执行；不是 DSH 插件包的版本不能选。回滚由 DSH 校验并安装，失败会尝试恢复原版本，不把半成品留给你。GitHub Release 压缩包、本地目录、Git 安装不伪造版本历史，对应按钮明确显示「不可回滚」
 - **回滚后不会马上又被自动升级**：不论当前版本是不是由本面板升级来的，回滚后都会暂缓刚退掉的版本，避免后台自动更新立即装回去；在详情点「恢复此版本」即可重新接收它的更新。曾经由本面板更新过的普通 npm / 别名安装，状态下方仍直接提示上一版本可回滚
-- **面板底部显示更新器版本**：列表和分页下面显示当前**已加载**的 `dsh-panel-updater · v版本号`，方便确认桌面或网页实际运行的是哪一版
+- **面板底部区分“装了什么”和“正在运行什么”**：两者一致时显示当前已加载的 `dsh-panel-updater · v版本号`；如果磁盘上已换成新包、当前 DSH 进程仍保留旧模块，会明确显示「已安装 v新 · 运行中 v旧 · 重启 DSH 后加载」，不把页脚版本误报成新版本
 - **状态标签只留下当前有用的分类**：数量为 0 的「可更新」「有问题」「未核对」「已忽略」不再占位置，只保留固定的「全部」与「已是最新」；对应状态出现后标签自动回来。若正在查看的零数量分类消失，会回到「全部」
 - **暂缓单个版本**：待升级的插件可在详情里点「忽略此版本」，只跳过这一个版本，以后发布更新的版本仍会提示。顶部新增「已忽略」分类；被暂缓的版本不会被自动安装，想升级时点「恢复 <版本号>」（例如「恢复 2.0.0」）即可
 - **更新记录可在详情里核对**：经由本面板更新的普通 registry 安装和 npm 别名安装，会说明上次从哪个版本更新到了当前版本；更新记录只保存在本机，作为审计事实和上一版本提示，不再限制你能选择的历史版本范围
@@ -80,8 +86,10 @@ dsh plugin add dsh-panel-updater
 - **打开面板不会触发一轮完整检查**——先读上一次的结果，秒开不卡；只有报告超过 5 分钟才会静默重查一次
 - 开启「按间隔自动检查」后，后台按你设定的间隔静默进行；再开启「发现新版本自动安装」时，发现可升级版本会直接装。npm 安装的更新器本体也适用；本地 / Git 源码不在此列
 - 想手动时：展开某个插件，在详情里点「升级到此版本」；或点标题栏的「一键升级（N）」批量处理。逐条执行并给出结果，升级成功的行会立刻显示新版本，不用等下一次检查
+- **批量升级看得到进度，也能在下一项前停下**：任务运行时列表上方显示已完成数量、当前正在处理的插件和「停止后续」。已经开始的包操作（包括失败恢复）不会被强行中断；它完成或恢复后，剩余插件保持原版本，仍留在待升级列表。停止后可再次点「一键升级」只处理剩下的项目
 - **这个版本先不升，以后的新版本照常提示**：展开待升级的插件，点「忽略此版本」即可暂缓这一个版本。它会以「已忽略」状态留在列表和「已忽略」分类里，不自动安装，也不影响同一插件的后续版本；点「恢复 <版本号>」立即解除暂缓。npm 安装的更新器自身也遵循同一规则
 - **升级不满意可以回滚到任意更早的已发布版本**：普通 registry 安装或 npm 别名安装，展开详情点「回滚版本」，从早于当前版本的完整已发布版本列表中选一个（含预发布，可搜索版本号）。列表会标出不是 DSH 插件包的版本且不能选；确认按钮明确显示目标版本，执行前不会改动插件。回滚由 DSH 实际安装并校验；若安装失败会尝试恢复原版本并报告结果。成功后会把刚退掉的版本记入暂缓列表，避免自动更新立即装回来；以后想再升，点「恢复 <刚回滚的版本>」即可。由本面板成功更新过且当前仍处于最新版时，状态下方还会直接提示「可回滚至旧版本」
+- **保存恢复点与还原**：展开普通 npm、npm 别名或 GitHub Release 归档插件，点「保存恢复点」可手动备份当前版本；之后更新与回滚也会自动创建。恢复点面板区分「可还原」与「上次已恢复」，并提供「还原到此版本」「再次还原」「删除」。还原前先保存当前版本、校验备份哈希，再经 DSH 重装并核对磁盘版本；兜底文件恢复可能要求重启。恢复点不保存在 npm 服务器或同步码里，也不会跨设备同步
 - **更新完成后自动刷新页面**：面板等到升级落盘、批量任务结束且没有别的操作在跑，再用一次受保护的页面重载加载新前端；不会在升级请求还没返回时抢跑，也不会因为刷新而重复提交升级。安装或卸载改变了包列表时同样刷新一次；仅修复扩展不刷新
 - **已经是最新时按钮是灰的**，不给你点没用的按钮
 - **本地安装也能追踪**：`file:` / `link:` 安装的插件，只要它的 `package.json` 指向 GitHub 仓库且该仓库发布了 Release，更新器就会查询最新的 release tag 并下载发布的 `.tgz` 来升级
@@ -215,6 +223,7 @@ dsh plugin add dsh-panel-updater
 - 同步码只在你自己的设备之间传递，**不经过任何服务器**
 - 账号快照写在本机 DSH home 的更新器同步目录，不上传
 - 更新与回滚记录写在本机 `<profile>/dsh-updater-history.json`，只含插件名、版本、时间、更新类型与落盘结果，不含下载地址、凭据或账号信息
+- 恢复点写在本机 `<profile>/dsh-updater-checkpoints`，含已安装插件文件、文件 SHA-256 清单、来源元数据与 `package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`cordis.yml`、`cordis.patch.yml` 这些 profile 声明文件的快照；来源地址中的凭据会被移除。默认每个插件最多 8 份、单包上限 256 MiB、合计上限 512 MiB；不含会话、凭据、用户文档或插件数据，不上传
 - 自更新交接写在本机 `<profile>/dsh-updater-self-update.json`，只含来源 / 目标版本、时间、阶段、宿主回报的激活状态和截断后的错误说明，不含下载地址、凭据、路径或源码；更新器自身不写回滚历史
 
 ---
@@ -233,17 +242,33 @@ dsh plugin add dsh-panel-updater
 - **npm 别名安装**现在也能自动升级（按真实包名查版本，按 `别名@npm:真实包@版本` 安装）
 - **本地安装**（`file:` / `link:`）只要 `package.json` 指向 GitHub 仓库且仓库有 Release，就能追踪 release tag 并下载发布的 `.tgz` 升级；没有 Release 的仍然标「本地安装，无源可拉取」
 - **GitHub 匿名 API 限流**（每小时 60 次）：配额用完后改从 GitHub 发布页读取 tag 和资产（不占 API 配额）；连发布页也拿不到时才标「GitHub 查询被限流，稍后自动重试」，并在配额窗口重开后自动再查一次
+- **市场徽章使用官方镜像**：README 的「开放插件市场」动态徽章指向 `dshopen.polang.workers.dev` 的官方徽章端点，不再使用此前返回限流错误的 `dshopen.org/badge` 地址。徽章只展示市场收录与点赞信息，不参与版本、健康状态或更新决策
 - **官方自带的 bundle**（`@deepseek-ai/*` 等）不出现在列表里——它们随 DSH 安装发布，不归更新器管
 - **普通库依赖**不能作为插件安装，只给可复制的命令
 - **账号快照不是云同步**：DSH 不提供云端配置存储，快照只在本机；跨设备要么用同步码，要么把它放进同步盘
 - **回滚有边界**：普通 npm registry 与 npm 别名安装可以从 npm 可见的、早于当前版本的历史发布中选一个回滚，不要求当前版本由本面板更新。非 DSH 插件包会标成不可选；兼容性由 DSH 校验，安装失败会尝试恢复原版本。GitHub Release 资产、本地目录和 Git 安装没有可用的 npm 版本历史，不提供自动回滚；安装 / 卸载本身也不是版本回滚。已经由本面板更新且安装来源类型发生变化时，不沿用旧更新记录
 - **更新器自身只向前更新**：npm registry 安装的更新器可以手动或自动更新并热重载，但不能从面板回滚自身、卸载自身或重挂载自身扩展；失败后按问题区提示重试。本地、链接、Git 源码和 `.tgz` 安装不会被自动替换，也不伪造自更新历史
+- **恢复点不是完整系统快照**：只有普通 npm、npm 别名与 Release 归档包提供恢复点，并受单包大小、文件数与保留数量上限约束。DSH 的包管理器操作仍是外部事务的主路径；只有它失败时才使用本地文件兜底，且恢复配置声明可能覆盖同一时刻的其它 profile 声明变更，不会还原其它插件的文件、会话、凭据或插件运行数据。需要重启的恢复结果会保留提示；`needs-recovery` 恢复点受保护，不会被自动轮换删除
 
 ---
 
 ## English
 
-[English README](./README.en.md) · [Install](./README.en.md#install) · [Self-update, rollback and repair](./README.en.md#what-it-does) · [Privacy and security](./README.en.md#privacy-and-security) · [Contributing](./CONTRIBUTING.en.md) · [Security policy](./SECURITY.en.md)
+A sidebar updater for DeepSeek Harness. It reads every plugin in your profile, compares versions against npm and your configured plugin indexes, installs newer versions silently, and checks two things most tools ignore: **peer dependencies** (required vs optional) and **extension load state**. Version 1.1.7 opens version rollback to **any older published version**, not just the previous update or a version installed by this panel. For registry and npm-alias installs, expand a row and choose “Rollback versions” to browse every earlier published release (including prereleases), filter by version, select an installable target and confirm it explicitly. Non-bundle releases are marked unavailable; DSH validates and performs the install, restores the previous version on failure, and the version just backed away from is held so automatic updates do not immediately reinstall it. The footer now shows the actually loaded updater version. It keeps the 1.1.6 status filters (All and Up to date always shown; other filters only when their count is above zero), per-version holds, the rollback hint for a previous update made by the panel, and the four-column table: name/source, extension health, version and status only. There is no separate Actions column and no repeated row buttons; click a row, its name or the chevron to expand details with per-plugin actions, dependency diagnostics, repair steps and repository/source/local links. The layout adapts to the pane's own width: four balanced columns from 720px of content width, with tighter spacing below 880px, and neat two-line rows only below that. Uninstall lives in one place: the red header button enters multi-select mode and the chosen plugins still require a second confirmation; the updater never uninstalls itself. Version 1.1.2 rebuilt the panel around clickable status filters and colour-coded actions, folded background checks and sync into one sheet, added multi-address and seven verified community source presets, refreshes the page after changes, and keeps full sync codes off screen after automatically copying them to the clipboard. The list sorts by name or install time, pages 10/20/30 rows, and an unreachable plugin source offers a ready-made diagnosis prompt.
+
+Version 1.2.0 adds **checksummed local restore points and recovery**. Before updating or rolling back an eligible registry, npm-alias, or GitHub Release archive install, the updater saves the installed package files, a per-file SHA-256 manifest, version/source metadata, and the profile declaration files involved in that package operation. Expand a plugin to save a manual restore point or view available and previously restored points, then restore, restore again, or delete one. Restoring first backs up the current version, verifies the chosen backup, asks DSH to reinstall it, and checks the version on disk. If an update or rollback fails, the saved point is used for recovery; if package-manager recovery fails, a verified local file fallback is attempted and a restart is reported when needed. Restore points stay local under `<profile>/dsh-updater-checkpoints`, retain at most eight per plugin, and enforce file-count, per-package, and total-size limits. They do not include sessions, credentials, user documents, plugin data, or other plugins. This is a verified backup, not a whole-profile transaction snapshot: file fallback can restore declarations written by the package operation and may overwrite concurrent edits to those declaration files. Local directories, links, Git/URL installs, and the self-updating updater do not receive restore points.
+
+Version 1.1.8 lets the npm-installed updater update **itself** safely. Expand its row and choose **Update and reload** (or **Retry update** after a failure), or enable automatic installation to let the Host replace the package and hot-reload the new module. The header's **Update all (N)** button intentionally excludes the updater itself; an npm-installed updater stays in the cloud-source group with an npm badge. Source checkouts, links, and Git installs remain read-only and are never overwritten. A small local hand-off in `dsh-updater-self-update.json` lets the newly loaded instance report success once. Failed or interrupted activation stays visible with its reason, keeps the usable previous process and offers Retry update instead of claiming the updater is current; the same failed release is not retried in a tight automatic loop. Choose **Ignore this version** to hold one offered release of the updater; it moves to the Ignored filter and offers **Restore <version>**, while newer releases are still offered normally. The updater never rolls back, uninstalls, remounts, installs dependencies for, or records rollback history for itself.
+
+Colours follow the theme rather than fighting it: surfaces, text, borders and the accent all come from the theme's own tokens, with a fallback for each, and the light/dark fallback is picked at runtime from the theme's body-text luminance. Status colours are deliberately **not** themeable — an error is red and a warning is orange in every theme.
+
+Every route is admitted through the Host's browser session (`ctx.connection.admit`): an unauthenticated request gets `401`, a cross-site or rebinding Host gets `403`.
+
+```powershell
+dsh plugin add dsh-panel-updater
+```
+
+Requires DSH `>=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0`, desktop and web.
 
 ---
 

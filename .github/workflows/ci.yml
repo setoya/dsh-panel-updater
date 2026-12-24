@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Syntax
+        run: |
+          node --check lib/index.js
+          node --check lib/checkpoints.js
+          node --check client.js
+      - name: Checkpoint safety and retention
+        run: node tools/checkpoints-test.mjs
+      - name: Updater lifecycle regression (isolated manager)
+        run: node tools/backend-test.mjs
+      - name: Theme and UI contract
+        run: node tools/theme-check.mjs client.js

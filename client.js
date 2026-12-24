@@ -32,6 +32,7 @@ window.__ModuleLoader__.load({
     const SOURCES_URL = 'api/dsh-updater/sources';
     const OPEN_URL = 'api/dsh-updater/open';
     const UPGRADE_ALL_URL = 'api/dsh-updater/upgrade-all';
+    const UPGRADE_ALL_CANCEL_URL = 'api/dsh-updater/upgrade-all/cancel';
     const ACCOUNT_URL = 'api/dsh-updater/account';
     const ACCOUNT_SAVE_URL = 'api/dsh-updater/account/save';
     const ACCOUNT_PREVIEW_URL = 'api/dsh-updater/account/preview';
@@ -328,9 +329,15 @@ window.__ModuleLoader__.load({
         'note.update-threw': '更新异常',
         'note.alias-manual': 'npm 别名安装，需手动升级',
         'note.version-ignored': '已忽略此版本，不会自动安装',
+        'note.checkpoint-failed': '无法保存恢复点，已取消更新',
+        'note.update-failed-restored': '更新失败，已自动恢复旧版本',
+        'note.recovery-needed': '更新失败，自动恢复未完成；请用恢复点重试',
+        'note.restored-point': '已用恢复点还原，当前运行正常',
         'stage.registry': '源查询',
         'stage.update': '更新',
         'stage.self-update': '自身更新',
+        'stage.checkpoint': '保存恢复点',
+        'stage.recovery': '自动恢复',
         'stage.list-bundles': '读取插件清单',
         'stage.source-list': '读取插件源列表',
         'stage.source-index': '插件源索引',
@@ -589,9 +596,15 @@ window.__ModuleLoader__.load({
         'note.update-threw': 'Update failed',
         'note.alias-manual': 'npm alias install; upgrade manually',
         'note.version-ignored': 'This version is ignored and will not be installed automatically',
+        'note.checkpoint-failed': 'Could not save a restore point; the update was cancelled',
+        'note.update-failed-restored': 'Update failed; the previous version was restored automatically',
+        'note.recovery-needed': 'Update failed and automatic recovery did not finish; retry from a restore point',
+        'note.restored-point': 'Restored from a local restore point; the plugin is running',
         'stage.registry': 'Source lookup',
         'stage.update': 'Update',
         'stage.self-update': 'Self-update',
+        'stage.checkpoint': 'Saving restore point',
+        'stage.recovery': 'Automatic recovery',
         'stage.list-bundles': 'Reading the plugin list',
         'stage.source-list': 'Reading plugin sources',
         'stage.source-index': 'Plugin source index',
@@ -767,6 +780,7 @@ window.__ModuleLoader__.load({
       openError: null,
       openErrorPath: null,
       upgradeBusy: false,
+      upgradeCancelBusy: false,
       /** Last Host install sequence observed by this page. */
       installSeqSeen: null,
       /** A package was really installed; reload once no transaction is running. */
@@ -1197,6 +1211,23 @@ window.__ModuleLoader__.load({
         commit({ error: describe(error), errorSource: 'action' });
       } finally {
         commit({ upgradeBusy: false });
+      }
+    };
+
+    /**
+     * Ask the Host to stop before its next plugin. The package operation which
+     * already started is never killed; it finishes (or recovers) first.
+     */
+    const cancelUpgradeAll = async () => {
+      if (store.upgradeCancelBusy) return;
+      commit({ upgradeCancelBusy: true });
+      try {
+        const body = await postJson(UPGRADE_ALL_CANCEL_URL);
+        if (body.report) commit({ report: body.report });
+      } catch (error) {
+        commit({ error: describe(error), errorSource: 'action' });
+      } finally {
+        commit({ upgradeCancelBusy: false });
       }
     };
 
@@ -1875,6 +1906,12 @@ window.__ModuleLoader__.load({
     .dsu-toast button { border: none; background: transparent; color: inherit; opacity: 0.65; padding: 2px 4px; margin-left: 4px; }
     .dsu-banner { display: flex; align-items: center; gap: 8px; margin-bottom: 11px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--dshu-line); background: var(--dshu-card-2); color: var(--dshu-fg-2); font-size: 12px; }
     .dsu-banner .dsu-spin { border-color: rgba(132, 146, 255, 0.25); border-top-color: var(--dshu-accent-hi); }
+    .dsu-taskbar { align-items: flex-start; gap: 10px; padding: 10px 12px; }
+    .dsu-taskbar .dsu-task-copy { display: grid; gap: 2px; min-width: 0; flex: 1 1 240px; }
+    .dsu-taskbar .dsu-task-title { color: var(--dshu-fg); font-weight: 650; }
+    .dsu-taskbar .dsu-task-detail { color: var(--dshu-fg-2); overflow-wrap: anywhere; }
+    .dsu-taskbar .dsu-task-note { color: var(--dshu-muted); font-size: 11px; line-height: 1.5; }
+    .dsu-taskbar .dsu-btn { flex: 0 0 auto; }
 
     /* -------------------------------------------------------------- sheets */
     /* Leave the Electron title bar (and its window buttons) clear. */
@@ -2363,6 +2400,28 @@ window.__ModuleLoader__.load({
     .dsu-rbgrow { flex: 1; }
     .dsu-rbfoot .dsu-btn { height: 29px; padding: 0 12px; font-size: 12px; }
     .dsu-rbfoot .dsu-act { cursor: pointer; }
+
+    /* Restore points are explicit snapshots: copying a package is not the same
+       promise as a host transaction. Keep the scope and recovery state visible. */
+    .dsu-restores { margin-top: 12px; padding: 13px; border-radius: 12px; border: 1px solid var(--dshu-line); background: var(--dshu-card-2); }
+    .dsu-rhead { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+    .dsu-rhead b { font-size: 13px; color: var(--dshu-fg); }
+    .dsu-rnote { margin: 6px 0 9px; color: var(--dshu-dim); font-size: 11.5px; line-height: 1.55; }
+    .dsu-rlist { display: flex; flex-direction: column; gap: 6px; }
+    .dsu-ritem { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 10px; padding: 8px 9px; border-radius: 9px; border: 1px solid var(--dshu-line); background: var(--dshu-detail); }
+    .dsu-rmain { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 190px; flex: 1; }
+    .dsu-rmain b { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--dshu-fg); }
+    .dsu-rarrow { color: var(--dshu-dim); font-size: 11px; }
+    .dsu-rtag { padding: 1px 6px; border-radius: 6px; font-size: 10.5px; border: 1px solid var(--dshu-line-2); color: var(--dshu-fg-2); }
+    .dsu-rtag.ready { color: var(--dshu-accent-text); border-color: rgba(124, 138, 255, 0.32); background: rgba(101, 116, 255, 0.09); }
+    .dsu-rtag.restored { color: var(--dshu-good-text); border-color: rgba(62, 207, 132, 0.28); background: rgba(62, 207, 132, 0.075); }
+    .dsu-rtag.needs-recovery { color: var(--dshu-warn-text); border-color: rgba(245, 165, 36, 0.3); background: rgba(245, 165, 36, 0.08); }
+    .dsu-rmeta { display: flex; flex-wrap: wrap; gap: 2px 8px; width: 100%; color: var(--dshu-dim); font-size: 11px; line-height: 1.5; }
+    .dsu-rdesc { margin: 8px 0 0; color: var(--dshu-dim); font-size: 11.5px; line-height: 1.55; }
+    .dsu-ractions { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+    .dsu-ractions .dsu-act { cursor: pointer; }
+    .dsu-ractions .dsu-act.danger { color: var(--dshu-bad); }
+    .dsu-ractions .dsu-act:disabled { cursor: not-allowed; opacity: 0.55; }
 
     /* The loaded updater package version stays visible below the pager. */
     .dsu-versionbar { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 7px; padding: 8px 18px 9px; border-top: 1px solid var(--dshu-line); color: var(--dshu-dim); background: rgba(255, 255, 255, 0.008); font-size: 11.5px; line-height: 1.5; }
@@ -3167,8 +3226,18 @@ window.__ModuleLoader__.load({
       const selfVersion = rows.find((row) => text(row.name) === 'dsh-panel-updater');
       const updaterVersion = text(display && display.runtime && display.runtime.version)
         || text(selfVersion && selfVersion.from);
+      const installedUpdaterVersion = text(selfVersion && selfVersion.from);
+      const updaterVersionMismatch = Boolean(
+        updaterVersion && installedUpdaterVersion
+        && updaterVersion.replace(/^v/i, '') !== installedUpdaterVersion.replace(/^v/i, ''),
+      );
       const upgradeAll = (live && live.upgradeAll) || null;
       const upgradeRunning = Boolean(state.upgradeBusy) || Boolean(upgradeAll && upgradeAll.running);
+      const upgradeItems = Array.isArray(upgradeAll && upgradeAll.items) ? upgradeAll.items : [];
+      const upgradeDone = Number(upgradeAll && upgradeAll.processed !== undefined ? upgradeAll.processed : upgradeItems.length) || 0;
+      const upgradeTotal = Number(upgradeAll && upgradeAll.total) || 0;
+      const upgradeCurrent = text(upgradeAll && upgradeAll.current);
+      const upgradeCancelRequested = Boolean(upgradeAll && upgradeAll.cancelRequested);
       const accountBusy = Boolean(state.accountBusy);
       const anyBusy = Boolean(state.actionBusy) || upgradeRunning || Boolean(state.accountBusy);
       const statusText = (status) => {
@@ -3595,7 +3664,17 @@ window.__ModuleLoader__.load({
         const canRetrySelf = selfUpdateable && rawStatus === 'failed' && hasNewer && text(row.note) === 'self-update-failed';
         const rollback = row.rollback && typeof row.rollback === 'object' && text(row.rollback.from) ? row.rollback : null;
         const rollbackSupported = (text(row.category) || 'registry') === 'registry';
-        const rowHint = displayNote || (!isSelf && status === 'current' && rollback ? `可回滚至 ${text(rollback.from)}` : '');
+        const rawCategory = text(row.category) || 'registry';
+        const checkpointCapable = !isSelf && (['registry', 'alias', 'npm'].includes(rawCategory) || text(row.source).startsWith('github:'));
+        const restorePoints = !isSelf && Array.isArray(row.restorePoints)
+          ? row.restorePoints.filter((point) => point && typeof point.id === 'string' && typeof point.from === 'string')
+          : [];
+        const readyRestoreCount = restorePoints.filter((point) => point.status === 'ready' || point.status === 'restored').length;
+        const restoreHint = readyRestoreCount > 0 ? `${readyRestoreCount} 个恢复点` : '';
+        const baseRowHint = displayNote || (!isSelf && status === 'current' && rollback ? `可回滚至 ${text(rollback.from)}` : '');
+        const rowHint = baseRowHint && restoreHint && ['current', 'updated'].includes(status)
+          ? `${baseRowHint} · ${restoreHint}`
+          : baseRowHint || restoreHint;
         const rollbackView = rollbackPanel && rollbackPanel.name === name ? rollbackPanel : null;
         const rollbackRunning = busy('rollback');
         const tone = status === 'failed' ? 'bad' : status === 'current' || status === 'repaired' || status === 'updated' ? 'good' : status === 'skipped' || status === 'unknown' ? 'dim' : 'accent';
@@ -3630,6 +3709,20 @@ window.__ModuleLoader__.load({
             if (outcome && outcome.ok) flash(`已恢复 ${name} 的 ${held}，可以重新选择是否升级`, 'ok');
             else if (outcome && outcome.error) flash(outcome.error, 'bad');
           } }, busy('restore-version') ? '正在恢复…' : `恢复 ${held}`));
+        }
+        if (checkpointCapable) {
+          actionNodes.push(h('button', {
+            key: 'checkpoint',
+            type: 'button',
+            className: 'dsu-act',
+            disabled: anyBusy,
+            title: `立即为 ${name}@${from || '当前版本'} 保存一个本地恢复点；不包含会话、凭据或插件数据`,
+            onClick: async () => {
+              const outcome = await runAction(name, 'checkpoint');
+              if (outcome && outcome.ok) flash(`已保存 ${name}@${from} 的本地恢复点`, 'ok');
+              else if (outcome && outcome.error) flash(outcome.error, 'bad');
+            },
+          }, busy('checkpoint') ? '正在保存…' : '保存恢复点'));
         }
         actionNodes.push(h('button', {
           key: 'rollback',
@@ -3714,6 +3807,61 @@ window.__ModuleLoader__.load({
                   h('button', { type: 'button', className: 'dsu-btn soft dsu-sm', disabled: anyBusy, onClick: () => void loadRollbackOptions(name) }, anyBusy ? '正在重试…' : '重试'))
               : null);
         }
+        const restorePointNode = restorePoints.length > 0
+          ? h('section', { className: 'dsu-restores', 'aria-label': `${name} 的本地恢复点` },
+              h('div', { className: 'dsu-rhead' },
+                h('b', null, '本地恢复点'),
+                h('span', { className: 'dsu-rbmeta' }, `本地最多保留 8 个 · 当前 ${restorePoints.length} 个`)),
+              h('p', { className: 'dsu-rnote' }, '升级或回滚前自动保存已安装的插件文件与配置声明；不包含会话、凭据或插件数据。更新失败会先自动尝试还原；也可以手动还原到任意可用恢复点，还原前会先备份当前版本。'),
+              h('div', { className: 'dsu-rlist' }, restorePoints.map((point) => {
+                const stateLabel = point.status === 'restored' ? '上次已恢复' : point.status === 'needs-recovery' ? '需要恢复' : '可还原';
+                const actionLabel = ({ update: '更新保护', rollback: '回滚保护', safety: '手动保护', restore: '还原保护' })[point.action] || '保护点';
+                const kindLabel = ({ registry: 'npm', alias: 'npm 别名', release: 'Release 包', git: 'Git', local: '本地' })[point.kind] || text(point.kind);
+                const bytes = Number(point.bytes) || 0;
+                const size = bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes >= 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${bytes} B`;
+                const sameTarget = point.from === point.to;
+                const restoring = busy('restore-point');
+                const deleting = busy('delete-restore');
+                return h('div', { key: point.id, className: 'dsu-ritem' },
+                  h('div', { className: 'dsu-rmain' },
+                    h('b', null, `v${point.from}`),
+                    !sameTarget && text(point.to) ? h(React.Fragment, null, h('span', { className: 'dsu-rarrow' }, '→'), h('b', null, `v${point.to}`)) : null,
+                    h('span', { className: `dsu-rtag ${point.status || 'ready'}` }, stateLabel)),
+                  h('div', { className: 'dsu-rmeta' },
+                    h('span', null, `${actionLabel} · ${kindLabel}`),
+                    h('span', null, `${text(point.files) || '0'} 个文件 · ${size}`),
+                    h('span', null, formatWhen(point.createdAt)),
+                    Array.isArray(point.declarations) && point.declarations.length > 0 ? h('span', null, `配置声明：${point.declarations.join('、')}`) : null),
+                  h('div', { className: 'dsu-ractions' },
+                    h('button', {
+                      type: 'button',
+                      className: 'dsu-act accent',
+                      disabled: anyBusy,
+                      title: `先备份当前版本，再还原已校验的 ${name}@${point.from}；不会还原会话、凭据或插件数据`,
+                      onClick: async () => {
+                        const outcome = await runAction(name, 'restore-point', { id: point.id });
+                        if (outcome && outcome.ok) {
+                          const same = outcome.status === 'restore-current';
+                          flash(same
+                            ? `${name} 当前已是 ${outcome.to}，无需重复还原；恢复点已标记为已恢复`
+                            : `已把 ${name} 从 ${outcome.from} 还原到 ${outcome.to}${outcome.restartRequired ? '；重启 DSH 后生效' : ''}；原版本已暂缓更新，可随时恢复`, 'ok');
+                        } else if (outcome && outcome.error) flash(`还原失败：${outcome.error}`, 'bad');
+                      },
+                    }, restoring ? '正在还原…' : point.status === 'restored' ? '再次还原' : point.status === 'needs-recovery' ? '重试恢复' : '还原到此版本'),
+                    h('button', {
+                      type: 'button',
+                      className: 'dsu-act danger',
+                      disabled: anyBusy || point.status === 'needs-recovery',
+                      title: point.status === 'needs-recovery' ? '需要恢复的恢复点不能删除' : `删除 ${name}@${point.from} 的这个本地备份，不影响当前安装`,
+                      onClick: async () => {
+                        const outcome = await runAction(name, 'delete-restore', { id: point.id });
+                        if (outcome && outcome.ok) flash(`已删除 ${name}@${point.from} 的本地恢复点`, 'ok');
+                        else if (outcome && outcome.error) flash(outcome.error, 'bad');
+                      },
+                    }, deleting ? '正在删除…' : '删除')));
+              })),
+              h('p', { className: 'dsu-rdesc' }, '恢复点只是受校验的本地备份，不代表每次更新都能事务化回退。重装旧包后扩展由 DSH 重新加载；若只能恢复文件，会明确提示重启。'))
+          : null;
         const detail = open ? h('div', { className: 'dsu-detail' },
           text(row.description) ? h('p', { className: 'dsu-desc' }, text(row.description)) : null,
           h('div', { className: 'dsu-facts' }, factNodes),
@@ -3721,6 +3869,7 @@ window.__ModuleLoader__.load({
           rollback ? h('div', { className: 'dsu-msg dim', style: { margin: '9px 0 0' } }, `上次通过本面板从 ${rollback.from} 更新到了 ${rollback.to}。也可以在「回滚版本」里选择其它历史版本；回滚后当前版本会被暂缓更新，可随时恢复。`) : null,
           h('div', { className: 'dsu-actrow' }, actionNodes),
           rollbackNode,
+          restorePointNode,
           diagnostic ? h('div', { className: 'dsu-diag' }, diagnostic) : null,
           (failed > 0 && !repaired) || repaired
             ? h('div', { className: `dsu-repair${repaired ? ' done' : ''}` },
@@ -3808,6 +3957,13 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: `dsu-btn ${upgradeRunning ? '' : 'accent'}`, disabled: anyBusy || pickMode || counts.upgrade === 0 && !upgradeAll, onClick: () => void runUpgradeAll(), title: pickMode ? '正在卸载模式中，退出后再升级' : '逐个升级所有有新版本的插件' }, upgradeRunning ? h('span', { className: 'dsu-spin' }) : null, upgradeRunning ? '正在升级…' : `${translate('panel.upgradeAll') || '一键升级'} (${Object.values(viewAll).filter((item) => item.canUpgrade && !item.isSelf).length})`),
             h('button', { type: 'button', className: `dsu-btn dsu-bulk${pickMode ? ' on' : ''}`, disabled: anyBusy, title: pickMode ? '退出卸载模式' : '卸载插件：点开后勾选要卸载的插件', 'aria-label': pickMode ? '退出卸载模式' : '卸载插件', 'aria-pressed': pickMode, onClick: () => { setConfirmKill(null); commit(pickMode ? { pickMode: false, selected: [] } : { pickMode: true, selected: [] }); } }, h(DsuIcon, { name: pickMode ? 'close' : 'retire', size: 13 }), pickMode ? '退出' : '卸载'))),
         running ? h('div', { className: 'dsu-banner' }, h('span', { className: 'dsu-spin' }), running && display && display.phase ? `正在检查… ${text(display.phase)}` : '正在检查插件与插件源…') : null,
+        upgradeRunning ? h('div', { className: 'dsu-banner dsu-taskbar', role: 'status', 'aria-live': 'polite' },
+          h('span', { className: 'dsu-spin', 'aria-hidden': 'true' }),
+          h('div', { className: 'dsu-task-copy' },
+            h('span', { className: 'dsu-task-title' }, upgradeCancelRequested ? '正在停止批量升级…' : '正在逐个升级插件'),
+            h('span', { className: 'dsu-task-detail' }, upgradeAll && upgradeAll.running ? `已完成 ${upgradeDone} / ${upgradeTotal}${upgradeCurrent ? ` · 当前 ${upgradeCurrent}` : ''}` : '正在准备第一项…'),
+            h('span', { className: 'dsu-task-note' }, upgradeCancelRequested ? '当前插件完成或恢复后停止；其余插件保持原版本。' : '每次只处理一个插件，先保存恢复点；失败会先尝试还原。')),
+          h('button', { type: 'button', className: 'dsu-btn soft dsu-sm', disabled: Boolean(state.upgradeCancelBusy) || !(upgradeAll && upgradeAll.running) || upgradeCancelRequested, title: '不会强行中断正在进行的安装；当前插件完成或恢复后停止批量操作', onClick: () => void cancelUpgradeAll() }, upgradeCancelRequested ? '正在停止…' : state.upgradeCancelBusy ? '正在发送…' : '停止后续')) : null,
         state.error ? h('div', { className: 'dsu-errors' }, h('div', { className: 'dsu-err-head' }, '操作遇到问题'), h('div', { className: 'dsu-err' }, h('span', { className: 'dsu-err-dot' }), h('div', { className: 'dsu-err-body' }, h('div', { className: 'dsu-err-msg' }, state.error)))) : null,
         state.openError ? h('div', { className: 'dsu-errors', role: 'alert' }, h('div', { className: 'dsu-err-head' }, '未能打开本地位置'), h('div', { className: 'dsu-err' }, h('span', { className: 'dsu-err-dot' }), h('div', { className: 'dsu-err-body' }, h('div', { className: 'dsu-err-msg' }, state.openError), state.openErrorPath ? h('div', { className: 'dsu-msg dim' }, state.openErrorPath) : null))) : null,
         renderErrorGroup(errorRows, false),
@@ -3841,10 +3997,12 @@ window.__ModuleLoader__.load({
               totalPages > 1 ? h(React.Fragment, null,
                 h('button', { type: 'button', className: 'dsu-pgbtn', disabled: page <= 1, onClick: () => commit({ page: page - 1 }) }, '上一页'),
                 h('button', { type: 'button', className: 'dsu-pgbtn', disabled: page >= totalPages, onClick: () => commit({ page: page + 1 }) }, '下一页')) : null) : null,
-            updaterVersion ? h('div', { className: 'dsu-versionbar', 'aria-label': '更新器版本信息', title: '当前正在运行并绘制这个面板的 dsh-panel-updater 版本' },
+            updaterVersion ? h('div', { className: 'dsu-versionbar', 'aria-label': '更新器版本信息', title: updaterVersionMismatch ? `磁盘已安装 v${installedUpdaterVersion.replace(/^v/i, '')}，当前 DSH 进程仍运行 v${updaterVersion.replace(/^v/i, '')}。完全退出并重新打开 DSH 后加载新版本。` : '当前正在运行并绘制这个面板的 dsh-panel-updater 版本' },
               h('span', { className: 'dsu-versionname' }, 'dsh-panel-updater'),
               h('span', { className: 'dsu-versiondot', 'aria-hidden': 'true' }),
-              h('span', { className: 'dsu-versionnum' }, `v${updaterVersion.replace(/^v/i, '')}`)) : null) : null),
+              updaterVersionMismatch
+                ? h('span', { className: 'dsu-versionnum' }, `已安装 v${installedUpdaterVersion.replace(/^v/i, '')} · 运行中 v${updaterVersion.replace(/^v/i, '')} · 重启 DSH 后加载`)
+                : h('span', { className: 'dsu-versionnum' }, `v${updaterVersion.replace(/^v/i, '')}`)) : null) : null),
         sheet ? h('div', { className: 'dsu-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': sheet === 'settings' ? '同步与自检' : '插件源管理', onMouseDown: (event) => { if (event.target === event.currentTarget) setSheet(null); } },
           h('div', { className: 'dsu-scrim', onClick: () => setSheet(null) }),
           h('div', { className: 'dsu-sheet' }, sheet === 'settings' ? renderSettings() : renderSources())) : null,
