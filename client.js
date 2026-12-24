@@ -2260,6 +2260,109 @@ window.__ModuleLoader__.load({
     @media (max-width: 760px) {
       .dshu-page.dsu-shell { padding: 18px 14px 24px; }
     }
+
+    /* One calm table at normal widths, based on the 1.1.2 column layout.
+       There is no action column: the row itself (and the name button) opens
+       the detail panel. Four data columns get the space that used to be
+       reserved for per-row buttons, so names, versions and notes breathe. */
+    .dshu-page.dsu-shell { container-type: inline-size; container-name: dsu-page; }
+    @container dsu-page (min-width: 720px) {
+      .dshu-page .dsu-list-head {
+        display: grid; grid-template-columns: 20px minmax(0, 1.57fr) minmax(0, 0.56fr) minmax(0, 0.77fr) minmax(0, 1fr);
+        column-gap: 14px; align-items: center; padding: 12px 18px 11px;
+      }
+      .dshu-page .dsu-row {
+        display: grid; grid-template-columns: 20px minmax(0, 1.57fr) minmax(0, 0.56fr) minmax(0, 0.77fr) minmax(0, 1fr);
+        grid-template-areas: none; column-gap: 14px; row-gap: 0; align-items: center; padding: 10px 18px; min-height: 48px;
+      }
+      .dshu-page .dsu-row > .dsu-pkcell,
+      .dshu-page .dsu-row > .dsu-origin-host,
+      .dshu-page .dsu-row > .dsu-health,
+      .dshu-page .dsu-row > .dsu-vers,
+      .dshu-page .dsu-row > .dsu-status { grid-area: auto; align-self: center; }
+      .dshu-page .dsu-row > .dsu-pkcell { justify-self: start; width: 20px; min-height: 0; }
+      .dshu-page .dsu-row > .dsu-origin-host { justify-self: stretch; min-width: 0; }
+      .dshu-page .dsu-row > .dsu-health { justify-self: start; width: auto; max-width: 100%; text-align: left; }
+      .dshu-page .dsu-row > .dsu-vers { justify-self: start; max-width: 100%; }
+      .dshu-page .dsu-row > .dsu-status { justify-self: start; align-items: flex-start; width: 100%; max-width: 100%; }
+      .dshu-page .dsu-list-head .dsu-th.name,
+      .dshu-page .dsu-list-head .dsu-th.ext,
+      .dshu-page .dsu-list-head .dsu-th.ver,
+      .dshu-page .dsu-list-head .dsu-th.st { justify-self: start; }
+      .dshu-page .dsu-detail { margin: -1px 18px 12px 52px; }
+    }
+    /* The desktop app is commonly ~850 CSS px wide (the sidebar collapses to
+       icons at 1.5x DPI). Keep the same four-column table there instead of
+       switching to the narrow stacked cards only on the desktop surface. */
+    @container dsu-page (min-width: 720px) and (max-width: 880px) {
+      .dshu-page .dsu-list-head { column-gap: 10px; padding: 12px 14px 11px; }
+      .dshu-page .dsu-row { column-gap: 10px; padding: 10px 14px; }
+      .dshu-page .dsu-row > .dsu-health, .dshu-page .dsu-row > .dsu-vers, .dshu-page .dsu-row > .dsu-status { font-size: 12.5px; }
+      .dshu-page .dsu-row > .dsu-health { letter-spacing: -0.01em; }
+      .dshu-page .dsu-name-text { font-size: 13.5px; }
+      .dshu-page .dsu-detail { margin: -1px 14px 12px 44px; }
+    }
+    @container dsu-page (max-width: 719.98px) {
+      .dshu-page .dsu-list-head { display: none; }
+      .dshu-page .dsu-row {
+        display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; grid-template-areas: 'pick name status' 'pick health vers';
+        row-gap: 6px; column-gap: 10px; align-items: center; padding: 12px 16px; min-height: 0;
+      }
+      .dshu-page .dsu-row > .dsu-pkcell { grid-area: pick; align-self: start; margin-top: 2px; min-height: 0; }
+      .dshu-page .dsu-row > .dsu-origin-host { grid-area: name; justify-self: stretch; }
+      .dshu-page .dsu-row > .dsu-health { grid-area: health; justify-self: start; width: auto; padding-left: 27px; text-align: left; }
+      .dshu-page .dsu-row > .dsu-vers { grid-area: vers; justify-self: end; }
+      .dshu-page .dsu-row > .dsu-status { grid-area: status; justify-self: end; align-items: flex-end; max-width: 220px; text-align: right; }
+      .dshu-page .dsu-row > .dsu-status .dsu-sline { justify-content: flex-end; }
+      .dshu-page .dsu-row > .dsu-status .dsu-snote { text-align: right; }
+      .dshu-page .dsu-detail { margin: -1px 12px 11px; }
+    }
+
+    /* Rollback version picker: every expanded plugin exposes the entry; only
+       npm registry and alias installs can return a published version list. */
+    .dsu-rbpanel { margin-top: 12px; padding: 13px 13px 12px; border-radius: 12px; border: 1px solid rgba(124, 138, 255, 0.25); background: rgba(101, 116, 255, 0.065); }
+    .dshu-page[data-scheme='light'] .dsu-rbpanel { background: #f5f7ff; border-color: rgba(67, 84, 230, 0.22); }
+    .dsu-rbhead { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; }
+    .dsu-rbhead b { min-width: 0; font-size: 13px; font-weight: 660; color: var(--dshu-fg); overflow-wrap: anywhere; }
+    .dsu-rbmeta { font-size: 11.5px; color: var(--dshu-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .dsu-rbnote { display: flex; align-items: center; gap: 8px; padding: 14px 4px; font-size: 12.5px; color: var(--dshu-fg-2); }
+    .dsu-rberr { padding: 9px 11px; border-radius: 8px; border: 1px solid rgba(248, 113, 113, 0.23); background: rgba(248, 113, 113, 0.075); color: #ffabab; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+    .dshu-page[data-scheme='light'] .dsu-rberr { color: #a51d1d; background: #fff1f1; border-color: #f5bcbc; }
+    .dsu-rbtools { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+    .dsu-rbsearch { flex: 1; min-width: 150px; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--dshu-line-2); background: var(--dshu-card-2); color: var(--dshu-fg); font: inherit; font-size: 12.5px; outline: none; }
+    .dsu-rbsearch::placeholder { color: var(--dshu-dim); opacity: 0.9; }
+    .dsu-rbsearch:focus { border-color: var(--dshu-accent); box-shadow: 0 0 0 2px rgba(101, 116, 255, 0.14); }
+    .dsu-rbcount { flex: none; margin-left: auto; font-size: 11.5px; color: var(--dshu-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .dsu-rbnotes { margin: 8px 0; font-size: 11.5px; line-height: 1.55; color: var(--dshu-dim); }
+    .dsu-rblist { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 5px; max-height: 226px; overflow-x: hidden; overflow-y: auto; padding: 2px 3px 2px 0; scrollbar-width: thin; scrollbar-color: var(--dshu-line-2) transparent; }
+    .dsu-rbopt { display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 32px; padding: 4px 8px; border-radius: 8px; border: 1px solid transparent; cursor: pointer; font-size: 12px; }
+    .dsu-rbopt:hover { background: rgba(255, 255, 255, 0.04); }
+    .dshu-page[data-scheme='light'] .dsu-rbopt:hover { background: rgba(15, 23, 42, 0.045); }
+    .dsu-rbopt.on { background: rgba(101, 116, 255, 0.13); border-color: rgba(124, 138, 255, 0.38); }
+    .dshu-page[data-scheme='light'] .dsu-rbopt.on { background: #e8edff; border-color: rgba(67, 84, 230, 0.34); }
+    .dsu-rbopt.off { opacity: 0.58; cursor: not-allowed; }
+    .dsu-rbopt input { flex: none; width: 13px; height: 13px; margin: 0; accent-color: var(--dshu-accent); }
+    .dsu-rbver { flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; font-weight: 600; color: var(--dshu-fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .dsu-rbtag { flex: none; padding: 1px 5px; border-radius: 5px; border: 1px solid rgba(245, 165, 36, 0.28); background: rgba(245, 165, 36, 0.075); color: var(--dshu-warn-text); font-size: 10px; line-height: 1.55; white-space: nowrap; }
+    .dsu-rbstate { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--dshu-dim); }
+    .dsu-rbopt.on .dsu-rbstate { color: var(--dshu-accent-text); font-weight: 600; }
+    .dsu-rbstate.off { color: var(--dshu-warn-text); }
+    .dsu-rbempty { grid-column: 1 / -1; padding: 17px 8px; text-align: center; color: var(--dshu-dim); font-size: 12px; line-height: 1.6; }
+    .dsu-rbfoot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--dshu-line); }
+    .dsu-rbchosen { font-size: 11.5px; color: var(--dshu-fg-2); font-variant-numeric: tabular-nums; }
+    .dsu-rbgrow { flex: 1; }
+    .dsu-rbfoot .dsu-btn { height: 29px; padding: 0 12px; font-size: 12px; }
+    .dsu-rbfoot .dsu-act { cursor: pointer; }
+
+    /* The loaded updater package version stays visible below the pager. */
+    .dsu-versionbar { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 7px; padding: 8px 18px 9px; border-top: 1px solid var(--dshu-line); color: var(--dshu-dim); background: rgba(255, 255, 255, 0.008); font-size: 11.5px; line-height: 1.5; }
+    .dsu-versionname { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.01em; opacity: 0.82; }
+    .dsu-versionnum { color: var(--dshu-fg-2); font-weight: 620; font-variant-numeric: tabular-nums; }
+    .dsu-versiondot { width: 3px; height: 3px; border-radius: 50%; background: var(--dshu-dim); opacity: 0.65; }
+    @container dsu-page (max-width: 560px) {
+      .dsu-rblist { grid-template-columns: minmax(0, 1fr); max-height: 210px; }
+      .dsu-rbmeta { white-space: normal; }
+    }
     `;
 
     /**
@@ -2943,8 +3046,7 @@ window.__ModuleLoader__.load({
       const toastTimer = React.useRef(null);
       const [openRows, setOpenRows] = React.useState(() => new Set());
       const [confirmKill, setConfirmKill] = React.useState(null);
-      const [confirmRollback, setConfirmRollback] = React.useState(null);
-      const rollbackTimer = React.useRef(null);
+      const [rollbackPanel, setRollbackPanel] = React.useState(null);
       const [copiedTag, setCopiedTag] = React.useState('');
       const [notice, setNotice] = React.useState(null);
       const [sheet, setSheet] = React.useState(null);
@@ -3005,7 +3107,6 @@ window.__ModuleLoader__.load({
         void refreshAccount();
         return () => {
           if (toastTimer.current) clearTimeout(toastTimer.current);
-          if (rollbackTimer.current) clearTimeout(rollbackTimer.current);
         };
       }, []);
 
@@ -3053,6 +3154,9 @@ window.__ModuleLoader__.load({
       const settings = state.settings || {};
       const rows = ((display && display.plugins) || []).filter((row) => row && row.name);
       const profileDir = text(display && display.runtime && display.runtime.profileDir);
+      const selfVersion = rows.find((row) => text(row.name) === 'dsh-panel-updater');
+      const updaterVersion = text(display && display.runtime && display.runtime.version)
+        || text(selfVersion && selfVersion.from);
       const upgradeAll = (live && live.upgradeAll) || null;
       const upgradeRunning = Boolean(state.upgradeBusy) || Boolean(upgradeAll && upgradeAll.running);
       const accountBusy = Boolean(state.accountBusy);
@@ -3111,15 +3215,19 @@ window.__ModuleLoader__.load({
       });
       const counts = { all: viewAll.length, upgrade: 0, problem: 0, unknown: 0, ignored: 0, current: 0 };
       for (const item of viewAll) counts[item.filter] += 1;
-      const filter = state.filter && ['all', 'upgrade', 'problem', 'unknown', 'ignored', 'current'].includes(state.filter) ? state.filter : 'all';
       const CHIPS = [
         ['all', '全部', ''],
-        ['upgrade', '可更新', 'accent'],
-        ['problem', '有问题', 'bad'],
-        ['unknown', '未核对', 'dim'],
+        ...(counts.upgrade > 0 ? [['upgrade', '可更新', 'accent']] : []),
+        ...(counts.problem > 0 ? [['problem', '有问题', 'bad']] : []),
+        ...(counts.unknown > 0 ? [['unknown', '未核对', 'dim']] : []),
         ...(counts.ignored > 0 ? [['ignored', '已忽略', 'dim']] : []),
         ['current', '已是最新', 'good'],
       ];
+      const requestedFilter = CHIPS.some(([key]) => key === state.filter) ? state.filter : 'all';
+      const filter = requestedFilter === 'all' ? 'all' : requestedFilter;
+      React.useEffect(() => {
+        if (state.filter && state.filter !== filter) commit({ filter, page: 1 });
+      }, [state.filter, filter]);
       const filtered = viewAll.filter((item) => filter === 'all' || item.filter === filter);
       // The default view is not report order: failed, upgradable and
       // unverified rows come first so the list opens on what needs attention.
@@ -3137,12 +3245,53 @@ window.__ModuleLoader__.load({
       const pickMode = Boolean(state.pickMode);
       const selectableRows = pageRows.filter((item) => !item.isSelf);
       const allVisibleSelected = selectableRows.length > 0 && selectableRows.every((item) => selectedNames.includes(item.name));
-      const toggleOpen = (name) => setOpenRows((previous) => {
-        const next = new Set(previous);
-        if (next.has(name)) next.delete(name);
-        else next.add(name);
-        return next;
-      });
+      const toggleOpen = (name) => {
+        setRollbackPanel((current) => (current && current.name === name ? null : current));
+        setOpenRows((previous) => {
+          const next = new Set(previous);
+          if (next.has(name)) next.delete(name);
+          else next.add(name);
+          return next;
+        });
+      };
+      const closeRollback = (name) => setRollbackPanel((current) => (current && current.name === name ? null : current));
+      const loadRollbackOptions = async (name) => {
+        if (store.actionBusy || store.upgradeBusy) return;
+        setRollbackPanel({
+          name,
+          loading: true,
+          error: '',
+          versions: [],
+          total: 0,
+          installedVersion: '',
+          kind: '',
+          query: '',
+          selected: '',
+        });
+        const outcome = await runAction(name, 'rollback-options');
+        setRollbackPanel((current) => {
+          if (!current || current.name !== name) return current;
+          if (!outcome) return { ...current, loading: false, error: '读取旧版本失败，请重试' };
+          if (!outcome.ok) return { ...current, loading: false, error: text(outcome.error) || '暂时无法读取旧版本' };
+          const versions = Array.isArray(outcome.versions) ? outcome.versions : [];
+          return {
+            ...current,
+            loading: false,
+            error: '',
+            versions,
+            total: Number(outcome.total) || versions.length,
+            installedVersion: text(outcome.current),
+            kind: text(outcome.kind),
+          };
+        });
+      };
+      const toggleRollbackOptions = (name) => {
+        if (rollbackPanel && rollbackPanel.name === name) {
+          closeRollback(name);
+          return;
+        }
+        void loadRollbackOptions(name);
+      };
       const armKill = (name) => {
         setConfirmKill(name);
         setTimeout(() => setConfirmKill((current) => (current === name ? null : current)), 5000);
@@ -3427,7 +3576,10 @@ window.__ModuleLoader__.load({
         const repaired = item.repaired;
         const versionIgnored = text(row.note) === 'version-ignored';
         const rollback = row.rollback && typeof row.rollback === 'object' && text(row.rollback.from) ? row.rollback : null;
-        const rollbackArmed = confirmRollback === name;
+        const rollbackSupported = (text(row.category) || 'registry') === 'registry';
+        const rowHint = displayNote || (!isSelf && status === 'current' && rollback ? `可回滚至 ${text(rollback.from)}` : '');
+        const rollbackView = rollbackPanel && rollbackPanel.name === name ? rollbackPanel : null;
+        const rollbackRunning = busy('rollback');
         const tone = status === 'failed' ? 'bad' : status === 'current' || status === 'repaired' || status === 'updated' ? 'good' : status === 'skipped' || status === 'unknown' ? 'dim' : 'accent';
         const repo = text(links.repository);
         const source = text(links.source);
@@ -3461,21 +3613,15 @@ window.__ModuleLoader__.load({
             else if (outcome && outcome.error) flash(outcome.error, 'bad');
           } }, busy('restore-version') ? '正在恢复…' : `恢复 ${held}`));
         }
-        if (rollback && !isSelf) {
-          actionNodes.push(h('button', { key: 'rollback', type: 'button', className: `dsu-act${rollbackArmed ? ' danger' : ''}`, disabled: anyBusy, title: `把 ${name} 从 ${rollback.to} 回滚到 ${rollback.from}`, onClick: async () => {
-            if (!rollbackArmed) {
-              setConfirmRollback(name);
-              if (rollbackTimer.current) clearTimeout(rollbackTimer.current);
-              rollbackTimer.current = setTimeout(() => setConfirmRollback((current) => (current === name ? null : current)), 5000);
-              return;
-            }
-            if (rollbackTimer.current) clearTimeout(rollbackTimer.current);
-            setConfirmRollback(null);
-            const outcome = await runAction(name, 'rollback', { version: rollback.from });
-            if (outcome && outcome.ok) flash(`已将 ${name} 回滚到 ${rollback.from}，${rollback.to} 已忽略，不会自动重装`, 'ok');
-            else if (outcome && outcome.error) flash(`回滚失败：${outcome.error}`, 'bad');
-          } }, busy('rollback') ? '正在回滚…' : rollbackArmed ? `确认回滚到 ${rollback.from}` : `回滚到 ${rollback.from}`));
-        }
+        actionNodes.push(h('button', {
+          key: 'rollback',
+          type: 'button',
+          className: `dsu-act${rollbackView ? ' accent' : ''}`,
+          disabled: isSelf || !rollbackSupported || anyBusy,
+          title: isSelf ? '更新器不操作自身，不能回滚' : !rollbackSupported ? '只有普通 npm 与 npm 别名安装可以回滚到已发布版本；本地、Git 和发布包安装没有可用的 npm 版本历史' : rollbackView ? '收起历史版本列表' : `查看 ${name} 早于 ${from || '当前版本'} 的所有已发布版本，并选择要回滚的版本`,
+          'aria-expanded': Boolean(rollbackView),
+          onClick: () => toggleRollbackOptions(name),
+        }, busy('rollback-options') ? '正在读取版本…' : rollbackRunning ? '正在回滚…' : isSelf || !rollbackSupported ? '不可回滚' : rollbackView ? '收起回滚列表' : '回滚版本'));
         if ((rawStatus === 'failed' || canUpgrade || missing.length > 0 || text(row.note) === 'alias-manual') && needsAgent) {
           actionNodes.push(h('button', { key: 'agent', type: 'button', className: 'dsu-act agent', title: translate('action.agentHint'), onClick: () => copyText(buildAgentPrompt(row, profileDir), copyTag, '已复制专属处理指令，粘贴给 DeepSeek 即可') }, h(DsuIcon, { name: 'copy', size: 12 }), copiedTag === copyTag ? '已复制处理指令' : '让 DeepSeek 处理'));
         }
@@ -3486,11 +3632,76 @@ window.__ModuleLoader__.load({
         else if (source) actionNodes.push(h('a', { key: 'source', className: 'dsu-act', href: source, target: '_blank', rel: 'noreferrer noopener', title: source }, '源', h(DsuIcon, { name: 'external', size: 11 })));
         const localTarget = text(links.localPath) || sourceText;
         if (localTarget) actionNodes.push(h('button', { key: 'local', type: 'button', className: 'dsu-act', title: `在文件管理器中显示：${localTarget}`, onClick: () => void runOpenPath(localTarget) }, '本地', h(DsuIcon, { name: 'external', size: 11 })));
+        let rollbackNode = null;
+        if (rollbackView) {
+          const versions = Array.isArray(rollbackView.versions) ? rollbackView.versions : [];
+          const needle = String(rollbackView.query || '').trim().toLowerCase();
+          const visibleVersions = needle ? versions.filter((entry) => String(entry.version || '').toLowerCase().includes(needle)) : versions;
+          const chosen = versions.find((entry) => entry.version === rollbackView.selected) || null;
+          const compatibleCount = versions.filter((entry) => entry && entry.compatible !== false).length;
+          const installed = rollbackView.installedVersion || from;
+          rollbackNode = h('div', { className: 'dsu-rbpanel', role: 'region', 'aria-label': `回滚 ${name} 的版本选择` },
+            h('div', { className: 'dsu-rbhead' },
+              h('b', null, `回滚 ${name}`),
+              rollbackView.loading ? h('span', { className: 'dsu-rbmeta' }, '正在查询…') : h('span', { className: 'dsu-rbmeta' }, `当前 ${installed} · 共 ${rollbackView.total || versions.length} 个更早版本`)),
+            rollbackView.loading
+              ? h('div', { className: 'dsu-rbnote' }, h('span', { className: 'dsu-spin' }), '正在从 npm 读取早于当前版本的全部历史版本…')
+              : null,
+            rollbackView.error ? h('div', { className: 'dsu-rberr', role: 'alert' }, rollbackView.error) : null,
+            !rollbackView.loading && !rollbackView.error
+              ? h(React.Fragment, null,
+                  versions.length === 0
+                    ? h('div', { className: 'dsu-rbempty' }, `npm 上没有找到早于 ${installed} 的可回滚版本。`)
+                    : h(React.Fragment, null,
+                        h('div', { className: 'dsu-rbtools' },
+                          h('input', { type: 'search', className: 'dsu-rbsearch', value: rollbackView.query || '', placeholder: '筛选版本号，例如 1.2.3', 'aria-label': `筛选 ${name} 的历史版本`, disabled: rollbackRunning, onChange: (event) => setRollbackPanel((current) => (current && current.name === name ? { ...current, query: event.target.value } : current)) }),
+                          h('span', { className: 'dsu-rbcount' }, needle ? `匹配 ${visibleVersions.length} / ${versions.length}` : `${compatibleCount} 个可选`)),
+                        h('div', { className: 'dsu-rbnotes' }, `列表包含所有早于 ${installed} 的已发布版本（含预发布），不是 DSH 插件包的版本不可选。回滚时由 DSH 校验兼容性，不兼容时保持当前版本；回滚后 ${installed} 会被暂缓更新，可随时恢复。`),
+                        h('div', { className: 'dsu-rblist', role: 'radiogroup', 'aria-label': `选择 ${name} 要回滚到的版本` },
+                          visibleVersions.length === 0
+                            ? h('div', { className: 'dsu-rbempty' }, needle ? '没有匹配的版本号，清空筛选即可查看全部旧版本。' : '没有可供回滚的旧版本。')
+                            : visibleVersions.map((entry) => {
+                                const compatible = entry.compatible !== false;
+                                const active = rollbackView.selected === entry.version;
+                                const reason = !compatible ? (entry.reason === 'not-bundle' ? '不是可安装的插件包' : '与当前 DSH 不兼容') : '';
+                                return h('label', { key: entry.version, className: `dsu-rbopt${active ? ' on' : ''}${compatible ? '' : ' off'}` },
+                                  h('input', { type: 'radio', name: `dsu-rb-${name}`, value: entry.version, checked: active, disabled: !compatible || rollbackRunning, onChange: () => setRollbackPanel((current) => (current && current.name === name ? { ...current, selected: entry.version } : current)) }),
+                                  h('span', { className: 'dsu-rbver' }, `v${entry.version}`),
+                                  entry.prerelease ? h('span', { className: 'dsu-rbtag' }, '预发布') : null,
+                                  h('span', { className: `dsu-rbstate${compatible ? '' : ' off'}` }, compatible ? (active ? '已选择' : '可选') : reason));
+                              })),
+                        h('div', { className: 'dsu-rbfoot' },
+                          h('span', { className: 'dsu-rbchosen' }, chosen ? `已选 v${chosen.version}` : '请在上方选择一个旧版本'),
+                          h('span', { className: 'dsu-rbgrow' }),
+                          h('button', { type: 'button', className: 'dsu-act', disabled: rollbackRunning, onClick: () => closeRollback(name) }, rollbackRunning ? '请稍候…' : '取消'),
+                          h('button', { type: 'button', className: 'dsu-btn dsu-danger dsu-sm', disabled: anyBusy || !chosen || chosen.compatible === false, title: chosen ? `把 ${name} 从 ${installed} 回滚到 ${chosen.version}` : '先在列表中选择一个旧版本', onClick: async () => {
+                            if (!chosen || chosen.compatible === false) return;
+                            const targetVersion = chosen.version;
+                            const outcome = await runAction(name, 'rollback', { version: targetVersion });
+                            if (outcome && outcome.ok) {
+                              closeRollback(name);
+                              flash(`已将 ${name} 回滚到 ${targetVersion}；${installed} 已暂缓更新，可随时恢复`, 'ok');
+                            } else if (outcome && outcome.error) {
+                              setRollbackPanel((current) => (current && current.name === name ? { ...current, error: text(outcome.error) || '回滚失败' } : current));
+                              flash(`回滚失败：${text(outcome.error) || '未知原因'}`, 'bad');
+                            }
+                          } }, rollbackRunning ? '正在回滚…' : chosen ? `确认回滚到 ${chosen.version}` : '确认回滚')))
+                  )
+              : null,
+            rollbackView.error
+              ? h('div', { className: 'dsu-rbfoot' },
+                  h('span', { className: 'dsu-rbchosen' }, '没有更改任何插件'),
+                  h('span', { className: 'dsu-rbgrow' }),
+                  h('button', { type: 'button', className: 'dsu-act', disabled: anyBusy, onClick: () => closeRollback(name) }, '关闭'),
+                  h('button', { type: 'button', className: 'dsu-btn soft dsu-sm', disabled: anyBusy, onClick: () => void loadRollbackOptions(name) }, anyBusy ? '正在重试…' : '重试'))
+              : null);
+        }
         const detail = open ? h('div', { className: 'dsu-detail' },
           text(row.description) ? h('p', { className: 'dsu-desc' }, text(row.description)) : null,
           h('div', { className: 'dsu-facts' }, factNodes),
-          rollback ? h('div', { className: 'dsu-msg dim', style: { marginBottom: '8px' } }, `通过本面板从 ${rollback.from} 更新到了 ${rollback.to}。可以回滚到旧版本；回滚后 ${rollback.to} 会被忽略，避免自动升级立刻把它装回来。`) : null,
+          rollback ? h('div', { className: 'dsu-msg dim', style: { margin: '9px 0 0' } }, `上次通过本面板从 ${rollback.from} 更新到了 ${rollback.to}。也可以在「回滚版本」里选择其它历史版本；回滚后当前版本会被暂缓更新，可随时恢复。`) : null,
           h('div', { className: 'dsu-actrow' }, actionNodes),
+          rollbackNode,
           diagnostic ? h('div', { className: 'dsu-diag' }, diagnostic) : null,
           (failed > 0 && !repaired) || repaired
             ? h('div', { className: `dsu-repair${repaired ? ' done' : ''}` },
@@ -3529,18 +3740,7 @@ window.__ModuleLoader__.load({
               canUpgrade ? h(React.Fragment, null, h('span', { className: 'dsu-arrow', 'aria-hidden': 'true' }, '→'), h('span', { className: 'dsu-vto' }, to)) : null),
             h('span', { className: `dsu-status tone-${tone}` },
               h('span', { className: 'dsu-sline' }, h('span', { className: `dsu-dot ${tone === 'good' ? 'good' : tone === 'bad' ? 'bad' : tone === 'accent' ? 'accent' : tone === 'dim' ? 'dim' : 'dim'}` }), h('span', { className: 'dsu-txt' }, versionIgnored ? '已忽略' : statusText(status))),
-              displayNote ? h('span', { className: 'dsu-snote' }, displayNote) : null),
-            h('span', { className: 'dsu-ops' },
-              canUpgrade && !isSelf && !pickMode && confirmKill !== name
-                ? h('button', { type: 'button', className: 'dsu-btn dsu-up dsu-sm', disabled: anyBusy, title: `${name} → ${to}`, onClick: () => void runAction(name, 'upgrade') }, busy('upgrade') ? '升级中…' : translate('action.upgrade'))
-                : null,
-              failed > 0 && !repaired && !pickMode && confirmKill !== name
-                ? h('button', { type: 'button', className: 'dsu-btn dsu-repair dsu-sm', disabled: anyBusy, title: open ? '收起修复面板' : '展开并修复未加载的扩展', onClick: () => { if (!open) toggleOpen(name); } }, repairing ? '修复中…' : '修复')
-                : null,
-              !pickMode && !isSelf
-                ? h('button', { type: 'button', className: `dsu-kill${confirmKill === name ? ' armed' : ''}`, disabled: anyBusy, title: confirmKill === name ? translate('action.uninstallArmHint') : translate('action.uninstallHint'), 'aria-label': `${confirmKill === name ? translate('action.uninstallArm') : translate('action.uninstall')} ${name}`, 'aria-pressed': confirmKill === name, onClick: () => void uninstall(item) }, h(DsuIcon, { name: 'retire', size: 12 }), confirmKill === name ? translate('action.uninstallArm') : translate('action.uninstall'))
-                : null,
-              !pickMode ? h('button', { type: 'button', className: 'dsu-more' + (open ? ' on' : ''), title: open ? '收起详情' : '展开详情', 'aria-label': open ? '收起详情' : '展开详情', onClick: () => toggleOpen(name) }, h(DsuIcon, { name: 'down', size: 15 })) : null),
+              rowHint ? h('span', { className: 'dsu-snote' }, rowHint) : null),
           ),
           detail,
         );
@@ -3599,8 +3799,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dsu-th name' }, '名称'),
             h('span', { className: 'dsu-th ext' }, '扩展'),
             h('span', { className: 'dsu-th ver' }, '版本'),
-            h('span', { className: 'dsu-th st' }, '状态'),
-            h('span', { className: 'dsu-th op' }, '操作')),
+            h('span', { className: 'dsu-th st' }, '状态')),
           pickMode ? h('div', { className: 'dsu-pickbar' },
             h('span', null, '卸载模式：', h('b', null, `已选 ${selectedNames.length} 个插件`), ' · 勾选要卸载的插件，再点确认。'),
             h('div', { className: 'dsu-pickbar-actions' },
@@ -3613,15 +3812,20 @@ window.__ModuleLoader__.load({
           grouped.map((group) => h('div', { key: group.key, className: 'dsu-group' },
             h('div', { className: 'dsu-group-head' }, group.title, h('span', { className: 'dsu-group-count' }, String(group.items.length)), h('span', { className: 'dsu-group-note' }, '· ' + group.note)),
             group.items.map((item) => renderRow(item)))),
-          rows.length > 0 ? h('div', { className: 'dsu-foot' },
-            h('span', { className: 'dsu-footinfo' }, `共 ${rows.length} 个插件 ·`, filter === 'all' && sorted.length === rows.length ? ` 当前显示 ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, sorted.length)}` : ` 当前筛选 ${sorted.length} 个`),
-            h('span', { className: 'dsu-pk-grow' }),
-            h('label', { className: 'dsu-pick' }, '每页',
-              h('select', { className: 'dsu-select', value: pageSize, 'aria-label': '每页数量', onChange: (event) => commit({ pageSize: Number(event.target.value), page: 1 }) }, PAGE_SIZES.map((size) => h('option', { key: size, value: size }, `${size} 条`)))),
-            h('span', { className: 'dsu-msg dim' }, `第 ${page} / ${totalPages} 页`),
-            totalPages > 1 ? h(React.Fragment, null,
-              h('button', { type: 'button', className: 'dsu-pgbtn', disabled: page <= 1, onClick: () => commit({ page: page - 1 }) }, '上一页'),
-              h('button', { type: 'button', className: 'dsu-pgbtn', disabled: page >= totalPages, onClick: () => commit({ page: page + 1 }) }, '下一页')) : null) : null),
+          rows.length > 0 || updaterVersion ? h(React.Fragment, null,
+            rows.length > 0 ? h('div', { className: 'dsu-foot' },
+              h('span', { className: 'dsu-footinfo' }, `共 ${rows.length} 个插件 ·`, filter === 'all' && sorted.length === rows.length ? ` 当前显示 ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, sorted.length)}` : ` 当前筛选 ${sorted.length} 个`),
+              h('span', { className: 'dsu-pk-grow' }),
+              h('label', { className: 'dsu-pick' }, '每页',
+                h('select', { className: 'dsu-select', value: pageSize, 'aria-label': '每页数量', onChange: (event) => commit({ pageSize: Number(event.target.value), page: 1 }) }, PAGE_SIZES.map((size) => h('option', { key: size, value: size }, `${size} 条`)))),
+              h('span', { className: 'dsu-msg dim' }, `第 ${page} / ${totalPages} 页`),
+              totalPages > 1 ? h(React.Fragment, null,
+                h('button', { type: 'button', className: 'dsu-pgbtn', disabled: page <= 1, onClick: () => commit({ page: page - 1 }) }, '上一页'),
+                h('button', { type: 'button', className: 'dsu-pgbtn', disabled: page >= totalPages, onClick: () => commit({ page: page + 1 }) }, '下一页')) : null) : null,
+            updaterVersion ? h('div', { className: 'dsu-versionbar', 'aria-label': '更新器版本信息', title: '当前正在运行并绘制这个面板的 dsh-panel-updater 版本' },
+              h('span', { className: 'dsu-versionname' }, 'dsh-panel-updater'),
+              h('span', { className: 'dsu-versiondot', 'aria-hidden': 'true' }),
+              h('span', { className: 'dsu-versionnum' }, `v${updaterVersion.replace(/^v/i, '')}`)) : null) : null),
         sheet ? h('div', { className: 'dsu-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': sheet === 'settings' ? '同步与自检' : '插件源管理', onMouseDown: (event) => { if (event.target === event.currentTarget) setSheet(null); } },
           h('div', { className: 'dsu-scrim', onClick: () => setSheet(null) }),
           h('div', { className: 'dsu-sheet' }, sheet === 'settings' ? renderSettings() : renderSources())) : null,
