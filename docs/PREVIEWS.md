@@ -1,4 +1,4 @@
-# 界面预览 · dsh-panel-updater 1.2.0
+# 界面预览 · dsh-panel-updater
 
 > **界面示意**：以下截图来自只读的界面夹具，插件名称、版本、简介和路径均为虚构数据；`example-*` 不是实际依赖。截图用于展示状态与操作位置，不代表本机当前安装的版本，也不会执行安装、自更新、恢复点还原或回滚。
 
@@ -44,4 +44,4 @@ DSH 替换版本并热重载后，新实例读取 profile 中的一次性交接�
 
 ---
 
-[返回 README](../README.md) · [下载 v1.2.0](https://github.com/setoya/dsh-panel-updater/releases/tag/v1.2.0)
+[返回 README](../README.md) · [下载最新版本](https://github.com/setoya/dsh-panel-updater/releases/latest)
