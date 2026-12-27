@@ -76,7 +76,7 @@ window.__ModuleLoader__.load({
     /** Idle poll so the sidebar dot stays truthful without opening the panel. */
     const POLL_MS = 8_000;
     /** Notes that mean "the source could not be asked", not "already newest". */
-    const UNVERIFIED_NOTES = new Set(['not-updatable', 'not-found', 'no-compatible-version', 'github-rate-limited']);
+    const UNVERIFIED_NOTES = new Set(['not-updatable', 'not-found', 'no-compatible-version', 'github-rate-limited', 'api-unavailable']);
     const INTERVAL_CHOICES = [15, 30, 60, 120, 240, 480, 720];
     /** Group order in the plugin table. */
     const CATEGORY_ORDER = ['registry', 'local', 'git', 'self'];
@@ -325,6 +325,7 @@ window.__ModuleLoader__.load({
         'note.deferred': '下次打开面板时安装',
         'note.registry-network': '源请求失败',
         'note.github-rate-limited': 'GitHub 查询被限流，稍后自动重试',
+        'note.api-unavailable': '当前 DSH 未提供所需接口，已停用相关操作',
         'note.registry-error': '源查询异常',
         'note.update-threw': '更新异常',
         'note.alias-manual': 'npm 别名安装，需手动升级',
@@ -592,6 +593,7 @@ window.__ModuleLoader__.load({
         'note.deferred': 'Installs the next time this panel opens',
         'note.registry-network': 'Source request failed',
         'note.github-rate-limited': 'GitHub API rate-limited; will retry later',
+        'note.api-unavailable': 'The running DSH lacks a required API; that action is disabled',
         'note.registry-error': 'Source lookup failed',
         'note.update-threw': 'Update failed',
         'note.alias-manual': 'npm alias install; upgrade manually',
@@ -3238,6 +3240,13 @@ window.__ModuleLoader__.load({
       const upgradeTotal = Number(upgradeAll && upgradeAll.total) || 0;
       const upgradeCurrent = text(upgradeAll && upgradeAll.current);
       const upgradeCancelRequested = Boolean(upgradeAll && upgradeAll.cancelRequested);
+      // Reports from older updater builds have no capability table. Only an
+      // explicit `false` from a newer Host hides an action; missing stays optimistic.
+      const managerApi = display && display.runtime && display.runtime.capabilities
+        && display.runtime.capabilities.pluginManager
+        ? display.runtime.capabilities.pluginManager.methods || {}
+        : null;
+      const supportsApi = (method) => !managerApi || managerApi[method] !== false;
       const accountBusy = Boolean(state.accountBusy);
       const anyBusy = Boolean(state.actionBusy) || upgradeRunning || Boolean(state.accountBusy);
       const statusText = (status) => {
@@ -3275,7 +3284,11 @@ window.__ModuleLoader__.load({
         const hasNewer = Boolean(to) && to !== from && to !== '—';
         const note = repaired ? '扩展已重新挂载' : text(row.note);
         const versionIgnored = text(row.note) === 'version-ignored';
-        const canUpgrade = hasNewer && !['failed', 'skipped', 'updated', 'repaired'].includes(rawStatus) && !repaired;
+        const canUpgrade =
+          hasNewer &&
+          supportsApi('updateBundle') &&
+          !['failed', 'skipped', 'updated', 'repaired'].includes(rawStatus) &&
+          !repaired;
         const isSelf = name === 'dsh-panel-updater' || category === 'self';
         const selfUpdateable = isSelf && row.selfUpdateable === true;
         const links = row.links || {};
@@ -3661,9 +3674,21 @@ window.__ModuleLoader__.load({
         const repaired = item.repaired;
         const versionIgnored = text(row.note) === 'version-ignored';
         const canActOnSelf = !isSelf || selfUpdateable;
-        const canRetrySelf = selfUpdateable && rawStatus === 'failed' && hasNewer && text(row.note) === 'self-update-failed';
+        const canRetrySelf =
+          selfUpdateable &&
+          rawStatus === 'failed' &&
+          hasNewer &&
+          text(row.note) === 'self-update-failed' &&
+          supportsApi('updateBundle');
+        const canInstallDeps = supportsApi('installBundle');
+        const canRepairApi = supportsApi('setPluginEnabled') || supportsApi('setBundleEnabled');
         const rollback = row.rollback && typeof row.rollback === 'object' && text(row.rollback.from) ? row.rollback : null;
-        const rollbackSupported = (text(row.category) || 'registry') === 'registry';
+        const rollbackSourceSupported = (text(row.category) || 'registry') === 'registry';
+        const rollbackApiSupported =
+          supportsApi('listVersions') &&
+          supportsApi('installBundle') &&
+          supportsApi('removeBundle');
+        const rollbackSupported = rollbackSourceSupported && rollbackApiSupported;
         const rawCategory = text(row.category) || 'registry';
         const checkpointCapable = !isSelf && (['registry', 'alias', 'npm'].includes(rawCategory) || text(row.source).startsWith('github:'));
         const restorePoints = !isSelf && Array.isArray(row.restorePoints)
@@ -3729,14 +3754,14 @@ window.__ModuleLoader__.load({
           type: 'button',
           className: `dsu-act${rollbackView ? ' accent' : ''}`,
           disabled: isSelf || !rollbackSupported || anyBusy,
-          title: isSelf ? '更新器自身只支持向新版本更新，不能回滚' : !rollbackSupported ? '只有普通 npm 与 npm 别名安装可以回滚到已发布版本；本地、Git 和发布包安装没有可用的 npm 版本历史' : rollbackView ? '收起历史版本列表' : `查看 ${name} 早于 ${from || '当前版本'} 的所有已发布版本，并选择要回滚的版本`,
+          title: isSelf ? '更新器自身只支持向新版本更新，不能回滚' : !rollbackApiSupported ? '当前 DSH 未提供回滚所需的版本查询或安装接口' : !rollbackSourceSupported ? '只有普通 npm 与 npm 别名安装可以回滚到已发布版本；本地、Git 和发布包安装没有可用的 npm 版本历史' : rollbackView ? '收起历史版本列表' : `查看 ${name} 早于 ${from || '当前版本'} 的所有已发布版本，并选择要回滚的版本`,
           'aria-expanded': Boolean(rollbackView),
           onClick: () => toggleRollbackOptions(name),
         }, busy('rollback-options') ? '正在读取版本…' : rollbackRunning ? '正在回滚…' : isSelf || !rollbackSupported ? '不可回滚' : rollbackView ? '收起回滚列表' : '回滚版本'));
         if ((rawStatus === 'failed' || canUpgrade || missing.length > 0 || text(row.note) === 'alias-manual') && needsAgent) {
           actionNodes.push(h('button', { key: 'agent', type: 'button', className: 'dsu-act agent', title: translate('action.agentHint'), onClick: () => copyText(buildAgentPrompt(row, profileDir), copyTag, '已复制专属处理指令，粘贴给 DeepSeek 即可') }, h(DsuIcon, { name: 'copy', size: 12 }), copiedTag === copyTag ? '已复制处理指令' : '让 DeepSeek 处理'));
         }
-        if (installable.length > 0) {
+        if (installable.length > 0 && canInstallDeps) {
           actionNodes.push(h('button', { key: 'deps', type: 'button', className: 'dsu-act warn', disabled: anyBusy, title: `安装：${installable.join('、')}`, onClick: () => void runAction(name, 'install-deps') }, busy('install-deps') ? '正在安装依赖…' : `安装缺失依赖 (${installable.length})`));
         }
         if (repo) actionNodes.push(h('a', { key: 'repo', className: 'dsu-act', href: repo, target: '_blank', rel: 'noreferrer noopener', title: repo }, '仓库', h(DsuIcon, { name: 'external', size: 11 })));
@@ -3871,7 +3896,7 @@ window.__ModuleLoader__.load({
           rollbackNode,
           restorePointNode,
           diagnostic ? h('div', { className: 'dsu-diag' }, diagnostic) : null,
-          (failed > 0 && !repaired) || repaired
+          (failed > 0 && !repaired && canRepairApi) || repaired
             ? h('div', { className: `dsu-repair${repaired ? ' done' : ''}` },
                 h('div', { className: 'dsu-repair-top' },
                   h('span', { className: 'dsu-repair-title' }, h(DsuIcon, { name: repaired ? 'check' : 'wrench', size: 13 }), repaired ? '修复完成' : '修复这个插件'),
@@ -3954,8 +3979,8 @@ window.__ModuleLoader__.load({
             h('label', { className: 'dsu-pick' }, '排序',
               h('select', { className: 'dsu-select', value: state.sortMode || 'default', 'aria-label': '排序方式', onChange: (event) => commit({ sortMode: event.target.value, page: 1 }) },
                 SORT_MODES.map((mode) => h('option', { key: mode, value: mode }, translate(`panel.sort.${mode}`) || mode)))),
-            h('button', { type: 'button', className: `dsu-btn ${upgradeRunning ? '' : 'accent'}`, disabled: anyBusy || pickMode || counts.upgrade === 0 && !upgradeAll, onClick: () => void runUpgradeAll(), title: pickMode ? '正在卸载模式中，退出后再升级' : '逐个升级所有有新版本的插件' }, upgradeRunning ? h('span', { className: 'dsu-spin' }) : null, upgradeRunning ? '正在升级…' : `${translate('panel.upgradeAll') || '一键升级'} (${Object.values(viewAll).filter((item) => item.canUpgrade && !item.isSelf).length})`),
-            h('button', { type: 'button', className: `dsu-btn dsu-bulk${pickMode ? ' on' : ''}`, disabled: anyBusy, title: pickMode ? '退出卸载模式' : '卸载插件：点开后勾选要卸载的插件', 'aria-label': pickMode ? '退出卸载模式' : '卸载插件', 'aria-pressed': pickMode, onClick: () => { setConfirmKill(null); commit(pickMode ? { pickMode: false, selected: [] } : { pickMode: true, selected: [] }); } }, h(DsuIcon, { name: pickMode ? 'close' : 'retire', size: 13 }), pickMode ? '退出' : '卸载'))),
+            h('button', { type: 'button', className: `dsu-btn ${upgradeRunning ? '' : 'accent'}`, disabled: anyBusy || pickMode || !supportsApi('updateBundle') || counts.upgrade === 0 && !upgradeAll, onClick: () => void runUpgradeAll(), title: !supportsApi('updateBundle') ? '当前 DSH 未提供必要的升级接口' : pickMode ? '正在卸载模式中，退出后再升级' : '逐个升级所有有新版本的插件' }, upgradeRunning ? h('span', { className: 'dsu-spin' }) : null, upgradeRunning ? '正在升级…' : `${translate('panel.upgradeAll') || '一键升级'} (${Object.values(viewAll).filter((item) => item.canUpgrade && !item.isSelf).length})`),
+            h('button', { type: 'button', className: `dsu-btn dsu-bulk${pickMode ? ' on' : ''}`, disabled: anyBusy || !supportsApi('removeBundle'), title: !supportsApi('removeBundle') ? '当前 DSH 未提供卸载接口' : pickMode ? '退出卸载模式' : '卸载插件：点开后勾选要卸载的插件', 'aria-label': pickMode ? '退出卸载模式' : '卸载插件', 'aria-pressed': pickMode, onClick: () => { setConfirmKill(null); commit(pickMode ? { pickMode: false, selected: [] } : { pickMode: true, selected: [] }); } }, h(DsuIcon, { name: pickMode ? 'close' : 'retire', size: 13 }), pickMode ? '退出' : '卸载'))),
         running ? h('div', { className: 'dsu-banner' }, h('span', { className: 'dsu-spin' }), running && display && display.phase ? `正在检查… ${text(display.phase)}` : '正在检查插件与插件源…') : null,
         upgradeRunning ? h('div', { className: 'dsu-banner dsu-taskbar', role: 'status', 'aria-live': 'polite' },
           h('span', { className: 'dsu-spin', 'aria-hidden': 'true' }),
@@ -3970,7 +3995,7 @@ window.__ModuleLoader__.load({
         renderErrorGroup(warningRows, true),
         h('div', { className: 'dsu-card' },
           h('div', { className: 'dsu-list-head' },
-            h('input', { type: 'checkbox', className: 'dsu-check', 'aria-label': pickMode ? '全选或取消全选当前页可卸载插件' : '进入批量卸载模式', title: pickMode ? '全选或取消全选当前页' : '进入批量卸载模式', checked: pickMode && allVisibleSelected, onChange: (event) => { const on = event.target.checked; setConfirmKill(null); if (!pickMode) { commit({ pickMode: true, selected: on ? selectableRows.map((item) => item.name) : [] }); return; } const next = new Set(selectedNames); for (const item of selectableRows) { if (on) next.add(item.name); else next.delete(item.name); } commit({ selected: Array.from(next) }); } }),
+            h('input', { type: 'checkbox', className: 'dsu-check', disabled: !supportsApi('removeBundle'), 'aria-label': pickMode ? '全选或取消全选当前页可卸载插件' : '进入批量卸载模式', title: !supportsApi('removeBundle') ? '当前 DSH 未提供卸载接口' : pickMode ? '全选或取消全选当前页' : '进入批量卸载模式', checked: pickMode && allVisibleSelected, onChange: (event) => { const on = event.target.checked; setConfirmKill(null); if (!pickMode) { commit({ pickMode: true, selected: on ? selectableRows.map((item) => item.name) : [] }); return; } const next = new Set(selectedNames); for (const item of selectableRows) { if (on) next.add(item.name); else next.delete(item.name); } commit({ selected: Array.from(next) }); } }),
             h('span', { className: 'dsu-th name' }, '名称'),
             h('span', { className: 'dsu-th ext' }, '扩展'),
             h('span', { className: 'dsu-th ver' }, '版本'),

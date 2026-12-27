@@ -28,5 +28,9 @@ jobs:
         run: node tools/checkpoints-test.mjs
       - name: Updater lifecycle regression (isolated manager)
         run: node tools/backend-test.mjs
+      - name: Host API capabilities and authentication compatibility
+        run: |
+          node tools/compatibility-test.mjs new
+          node tools/compatibility-test.mjs old
       - name: Theme and UI contract
         run: node tools/theme-check.mjs client.js

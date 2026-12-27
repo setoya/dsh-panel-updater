@@ -96,9 +96,15 @@ dsh plugin add dsh-panel-updater
 
 **环境要求**
 
-- DSH：`>=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0`。
+- DSH：`>=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1`。
 - Profile：`desktop` 与 `web`；运行时 Node.js 20+。
 - 不依赖第三方运行时包；前端随插件发布，不需要单独构建。
+
+**DSH 0.4 与未来版本**
+
+- 从 DSH 0.4 起不再设置人工的“未来版本上限”。更新器启动时会实际探测宿主 `pluginManager`、`pluginMarket` 与版本来源，报告真实宿主版本与已发现的能力；不猜测接口一定存在。
+- 若新版 DSH 暂时缺少 `updateBundle`、`installBundle`、`removeBundle` 或重新挂载接口，面板仍可查看、筛选和检查版本，但对应写操作会停用并在问题区说明缺少哪个接口，服务器端也会拒绝调用，不会尝试后留下半更新状态。
+- 0.3 的 HTTP 准入继续使用 `connection.admit`；认证服务键优先使用 0.4 的 `connection:authentication`，旧版则回退 `connection.authentication`。这不是绕过宿主认证，所有管理路由仍由宿主判定请求。
 
 ---
 

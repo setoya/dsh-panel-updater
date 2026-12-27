@@ -96,9 +96,15 @@ You can also search for `dsh-panel-updater` on DSH's Plugins page, or obtain it 
 
 **Requirements**
 
-- DSH: `>=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0`.
+- DSH: `>=0.2.2-rc.1 <0.4.0-0 || >=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1`.
 - Profiles: `desktop` and `web`; Node.js 20+ for the runtime.
 - No third-party runtime dependencies. The client is shipped with the plugin and needs no separate build.
+
+**DSH 0.4 and later**
+
+- Starting with DSH 0.4 there is no artificial upper bound for future versions. On startup the updater probes the host's actual `pluginManager`, `pluginMarket` and version source, and reports the running host version and discovered capabilities instead of assuming every API exists.
+- If a newer DSH temporarily omits `updateBundle`, `installBundle`, `removeBundle` or the remount APIs, the panel can still inspect, filter and check versions. The affected write actions are disabled with an explanation of the missing API, and the server rejects those calls rather than attempting a half-applied change.
+- HTTP admission on 0.3 continues to use `connection.admit`. Authentication prefers the 0.4 service key `connection:authentication` and falls back to `connection.authentication` on older hosts. This does not bypass host authentication; every management route remains gated by the host.
 
 ---
 
