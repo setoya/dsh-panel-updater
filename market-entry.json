@@ -1,10 +1,21 @@
 {
   "author": "setoya",
   "description": {
-    "en": "Modern sidebar updater with a clean four-column plugin table: name and source, extension health, version and status. Click a row to expand its description, controls and per-plugin actions. Registry and npm-alias installs can roll back to any earlier published bundle, hold one offered version, or keep checksummed local restore points containing package files, a SHA-256 manifest, sanitized source metadata and package-related profile declarations. Eligible updates and rollbacks save a point first; failures try recovery, and manual restore backs up the current version before reverify-and-install with a verified local-file fallback. Points stay local and bounded, exclude credentials, sessions and plugin data, and are not whole-profile snapshots. The npm-installed updater safely updates and reloads itself, reports real success or failure and offers retry; local or Git sources are never overwritten. Inspect dependencies and extensions, repair them, locate installs, uninstall in confirmed batches, manage npm/GitHub release sources and presets, follow the theme while keeping stable status colors, and use masked auto-copied sync codes or local account snapshots.",
-    "zh": "现代侧栏更新器，四列清爽插件表：名称与来源、扩展健康、版本、状态；点击任意行展开简介、控件和逐条操作。普通 npm 与 npm 别名安装可回滚到任意更早的已发布 DSH 包，也可暂缓一个提议版本；并为普通 npm、别名和 Release 归档插件保留本机校验型恢复点，包含已安装文件、逐文件 SHA-256 清单、脱敏来源元数据及与该次包操作相关的 profile 声明文件。更新或回滚前自动留点，失败先尝试恢复；手动还原前也会备份当前版本，重新校验后交给 DSH 重装，必要时使用校验通过的本地文件兜底。恢复点不上传、有容量和保留上限，不含凭据、会话或插件数据，不是整个 profile 的事务快照。npm 安装的更新器可手动或自动更新并热重载自身，确认真正成功，失败保留旧进程并解释原因；本地与 Git 源码永远不会被覆盖。还支持扩展/依赖诊断与修复、本地定位、顶部批量确认卸载、多地址插件源与七个社区预设、GitHub Release 与 npm 别名跟踪、主题自适应及稳定状态色、遮罩且自动复制的同步码和本机账号快照。"
+    "en": "Modern sidebar updater with a clean four-column plugin table: name and source, extension health, version and status. Click a row to expand its description, controls and per-plugin actions. Registry and npm-alias installs can roll back to any earlier published bundle, hold one offered version, or keep checksummed local restore points containing package files, a SHA-256 manifest, sanitized source metadata and package-related profile declarations. Eligible updates and rollbacks save a point first; failures try recovery, and manual restore backs up the current version before reverify-and-install with a verified local-file fallback. Points stay local and bounded, exclude credentials, sessions and plugin data, and are not whole-profile snapshots. The npm-installed updater safely updates and reloads itself, reports real success or failure and offers retry; local or Git sources are never overwritten. Inspect dependencies and extensions, repair them, locate installs, uninstall in confirmed batches, manage npm/GitHub release sources and presets, follow the theme while keeping stable status colors, and use masked auto-copied sync codes or local account snapshots. Supports DSH 0.4 and later without a closed upper version bound, and probes runtime APIs to disable unavailable actions instead of failing or fabricating success.",
+    "zh": "现代侧栏更新器，四列清爽插件表：名称与来源、扩展健康、版本、状态；点击任意行展开简介、控件和逐条操作。普通 npm 与 npm 别名安装可回滚到任意更早的已发布 DSH 包，也可暂缓一个提议版本；并为普通 npm、别名和 Release 归档插件保留本机校验型恢复点，包含已安装文件、逐文件 SHA-256 清单、脱敏来源元数据及与该次包操作相关的 profile 声明文件。更新或回滚前自动留点，失败先尝试恢复；手动还原前也会备份当前版本，重新校验后交给 DSH 重装，必要时使用校验通过的本地文件兜底。恢复点不上传、有容量和保留上限，不含凭据、会话或插件数据，不是整个 profile 的事务快照。npm 安装的更新器可手动或自动更新并热重载自身，确认真正成功，失败保留旧进程并解释原因；本地与 Git 源码永远不会被覆盖。还支持扩展/依赖诊断与修复、本地定位、顶部批量确认卸载、多地址插件源与七个社区预设、GitHub Release 与 npm 别名跟踪、主题自适应及稳定状态色、遮罩且自动复制的同步码和本机账号快照。支持 DSH 0.4 及后续版本，不再写死最高版本；运行时探测宿主接口，缺失的操作会禁用或安全拒绝，不会伪装成功。"
   },
   "versions": [
+    {
+      "source": {
+        "registry": "https://registry.npmjs.org/",
+        "type": "npm"
+      },
+      "publishTimestamp": 1798367464,
+      "version": "1.2.2",
+      "engines": {
+        "dsh": ">=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1"
+      }
+    },
     {
       "source": {
         "registry": "https://registry.npmjs.org/",
