@@ -809,8 +809,21 @@ window.__ModuleLoader__.load({
       codeBusy: false,
       codeDoc: null,
       exported: null,
+      ackBusy: null,
+      localeRevision: 0,
       listeners: new Set(),
     };
+
+    /** Monotonic local sequence for GET /status; stale replies must never win. */
+    let latestStatusRead = 0;
+    /** Latest GET /account; an older reply must not overwrite a newer snapshot. */
+    let latestAccountRead = 0;
+    /** Bumped whenever a report is committed; in-flight status GETs go stale. */
+    let reportEpoch = 0;
+
+    /** True while the Host is executing an import or an account sync. */
+    const applyRunning = (report) =>
+      Boolean(report && ((report.sync && report.sync.running) || (report.accountSync && report.accountSync.running)));
 
     const emit = () => {
       for (const listener of Array.from(store.listeners)) {
@@ -823,11 +836,12 @@ window.__ModuleLoader__.load({
     };
 
     const commit = (patch) => {
+      if (Object.prototype.hasOwnProperty.call(patch, 'report')) reportEpoch += 1;
       Object.assign(store, patch);
       const report = store.report;
       if (report && typeof report.installSeq === 'number' && Number.isFinite(report.installSeq)) {
         const seq = report.installSeq;
-        if (store.installSeqSeen === null || seq < store.installSeqSeen) store.installSeqSeen = seq;
+        if (store.installSeqSeen === null) store.installSeqSeen = seq;
         else if (seq > store.installSeqSeen) {
           store.installSeqSeen = seq;
           store.refreshPending = true;
@@ -880,6 +894,8 @@ window.__ModuleLoader__.load({
         failure.status = response.status;
         throw failure;
       }
+      // Callers use this to tell "accepted (202)" from "already running (200)".
+      body.httpStatus = response.status;
       return body;
     };
 
@@ -905,6 +921,8 @@ window.__ModuleLoader__.load({
 
     /** One GET of the current report. */
     const readStatus = async () => {
+      const request = ++latestStatusRead;
+      const epoch = reportEpoch;
       try {
         const response = await fetchRead(STATUS_URL, { headers: { accept: 'application/json' } });
         const body = await readJson(response);
@@ -915,6 +933,7 @@ window.__ModuleLoader__.load({
           failure.status = response.status;
           throw failure;
         }
+        if (request !== latestStatusRead || epoch !== reportEpoch) return null;
         const clear = store.errorSource === 'status' ? { error: null, errorSource: null } : {};
         commit({
           report: body.report,
@@ -923,6 +942,7 @@ window.__ModuleLoader__.load({
         });
         return body.report;
       } catch (error) {
+        if (request !== latestStatusRead || epoch !== reportEpoch) return null;
         commit({ error: describe(error), errorSource: 'status' });
         return null;
       }
@@ -951,11 +971,15 @@ window.__ModuleLoader__.load({
 
     /** Dismiss or restore one reported problem; the Host persists the choice. */
     const runAck = async (action, key) => {
+      if (store.ackBusy) return;
+      commit({ ackBusy: key });
       try {
         const body = await postJson(ACK_URL, { action, key });
         commit({ report: body.report, error: null, errorSource: null });
       } catch (error) {
         commit({ error: describe(error), errorSource: 'ack' });
+      } finally {
+        commit({ ackBusy: null });
       }
     };
 
@@ -1306,6 +1330,7 @@ window.__ModuleLoader__.load({
           .filter((item) => item.compatible && !item.installed && item.portable)
           .map((item) => item.name);
         commit({
+          pickMode: false,
           codeDoc: document,
           preview: { source: 'code', items },
           previewDismissed: false,
@@ -1320,18 +1345,24 @@ window.__ModuleLoader__.load({
 
     /** Read the signed-in account and what its snapshot currently holds. */
     const refreshAccount = async () => {
+      const request = ++latestAccountRead;
       try {
-        const response = await fetch(ACCOUNT_URL, { headers: { accept: 'application/json' } });
-        const body = await response.json();
-        if (!response.ok || !body?.ok) throw new Error(text(body?.error) || `HTTP ${response.status}`);
+        const response = await fetchRead(ACCOUNT_URL, { headers: { accept: 'application/json' } });
+        const body = await readJson(response);
+        if (!response.ok || !body?.ok) {
+          throw new Error(text(body?.error) || (body ? `HTTP ${response.status}` : `服务器返回了无法解析的响应（HTTP ${response.status}）`));
+        }
+        if (request !== latestAccountRead) return;
         commit({ account: body, accountError: null });
       } catch (error) {
+        if (request !== latestAccountRead) return;
         commit({ accountError: describe(error) });
       }
     };
 
     /** Write this machine's plugin list into the account snapshot. */
     const saveAccount = async () => {
+      if (store.accountBusy || applyRunning(store.report)) return;
       commit({ accountBusy: true, accountError: null });
       try {
         const body = await postJson(ACCOUNT_SAVE_URL);
@@ -1346,19 +1377,22 @@ window.__ModuleLoader__.load({
 
     /** Fetch the snapshot and open the picker for the current device. */
     const openAccountPreview = async () => {
+      if (store.accountBusy || applyRunning(store.report)) return;
       commit({ accountBusy: true, accountError: null });
       try {
-        const response = await fetch(`${ACCOUNT_PREVIEW_URL}?device=${DEVICE}`, {
+        const response = await fetchRead(`${ACCOUNT_PREVIEW_URL}?device=${DEVICE}`, {
           headers: { accept: 'application/json' },
         });
-        const body = await response.json();
-        if (!response.ok || !body?.ok) throw new Error(text(body?.error) || `HTTP ${response.status}`);
+        const body = await readJson(response);
+        if (!response.ok || !body?.ok) {
+          throw new Error(text(body?.error) || (body ? `HTTP ${response.status}` : `服务器返回了无法解析的响应（HTTP ${response.status}）`));
+        }
         const items = Array.isArray(body.items) ? body.items : [];
         // Preselect exactly what this device can install right now.
         const selected = items
-          .filter((item) => item.compatible && !item.installed && !item.local)
+          .filter((item) => item.compatible && !item.installed && !item.local && item.portable !== false)
           .map((item) => item.name);
-        commit({ preview: body, previewDismissed: false, selected });
+        commit({ pickMode: false, preview: body, previewDismissed: false, selected });
       } catch (error) {
         commit({ accountError: describe(error) });
       } finally {
@@ -1379,17 +1413,62 @@ window.__ModuleLoader__.load({
       const items = (store.preview && store.preview.items) || [];
       commit({
         selected: on
-          ? items.filter((item) => item.compatible && !item.local && item.portable !== false).map((item) => item.name)
+          ? items.filter((item) => item.compatible && !item.installed && !item.local && item.portable !== false).map((item) => item.name)
           : [],
       });
+    };
+
+    const summarizeApply = (operation) => {
+      const list = Array.isArray(operation?.items) ? operation.items : [];
+      const counts = { installed: 0, present: 0, failed: 0, skipped: 0, manual: 0 };
+      for (const item of list) {
+        const key = text(item && item.status);
+        if (Object.prototype.hasOwnProperty.call(counts, key)) counts[key] += 1;
+        else if (key) counts.failed += 1;
+      }
+      if (operation?.error) return { ...counts, ok: false, text: `同步未完成：${text(operation.error)}` };
+      const notes = [];
+      if (counts.failed) notes.push(`${counts.failed} 个失败`);
+      if (counts.skipped) notes.push(`${counts.skipped} 个不兼容已跳过`);
+      if (counts.manual) notes.push(`${counts.manual} 个需手动处理`);
+      const parts = [`实际安装 ${counts.installed} 个`];
+      if (counts.present) parts.push(`${counts.present} 个已存在`);
+      if (notes.length) parts.push(notes.join('、'));
+      const badReasons = list
+        .filter((item) => item && item.reason && ['failed', 'skipped', 'manual'].includes(text(item.status)))
+        .slice(0, 2)
+        .map((item) => `${text(item.name)}：${text(item.reason)}`);
+      const summary = `${parts.join('，')}${badReasons.length ? `（${badReasons.join('；')}）` : ''}`;
+      return { ...counts, ok: counts.failed === 0 && counts.skipped === 0 && counts.manual === 0, text: `同步完成：${summary}` };
+    };
+
+    const waitForApply = async (kind) => {
+      const deadline = Date.now() + 10 * 60 * 1000;
+      let current = store.report;
+      while (Date.now() < deadline && current && current[kind] && current[kind].running) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const next = await readStatus();
+        const latest = next || store.report;
+        if (latest) current = latest;
+      }
+      const operation = current && current[kind];
+      if (!operation) return { ok: true, pending: true, text: '同步已提交，但还没有返回结果；完成后状态会自动刷新，请稍后回来查看。' };
+      if (operation.running) return { ok: true, pending: true, text: '同步仍在后台运行；完成后状态会自动刷新，请稍后回来查看结果。' };
+      return summarizeApply(operation);
     };
 
     /** Install the selected plugins, from the account snapshot or from a code. */
     const applySelected = async () => {
       if (store.selected.length === 0) return false;
+      if (store.accountBusy) return null;
+      if (applyRunning(store.report)) {
+        return { ok: true, pending: true, text: '已有同步任务正在运行；完成后状态会自动刷新，请稍后回来查看结果。' };
+      }
       const fromCode = Boolean(store.preview && store.preview.source === 'code');
+      const kind = fromCode ? 'sync' : 'accountSync';
       commit({ accountBusy: true, accountError: null });
       try {
+        let body;
         if (fromCode) {
           const chosen = new Set(store.selected);
           const source = store.codeDoc || {};
@@ -1407,24 +1486,48 @@ window.__ModuleLoader__.load({
                 return { ...plugin, spec };
               }),
           };
-          const body = await postJson(IMPORT_URL, { document });
+          body = await postJson(IMPORT_URL, { document });
+        } else {
+          body = await postJson(ACCOUNT_APPLY_URL, { names: store.selected, device: DEVICE });
+        }
+        const report = body && body.report ? body.report : null;
+        const operation = report && report[kind] ? report[kind] : null;
+        if (Number(body && body.httpStatus) !== 202) {
+          // HTTP 200: the Host did not queue this request (a transaction is
+          // already running). Keep the picker and selection for a retry and
+          // report it as a running task, not as a failure.
+          const message = '已有同步任务正在运行，本次未提交；完成后会自动刷新，请稍后重试。';
+          commit({ ...(report ? { report } : {}), accountError: null });
+          return { ok: true, pending: true, started: false, text: message };
+        }
+        if (!report) {
+          const message = '同步已提交，但服务器没有返回进度；完成后状态会自动刷新。';
           commit({
-            report: body.report,
             preview: null,
             previewDismissed: false,
             selected: [],
-            codeDoc: null,
-            codeInput: '',
+            accountError: null,
+            ...(fromCode ? { codeDoc: null, codeInput: '' } : {}),
           });
-          return true;
-        } else {
-          const body = await postJson(ACCOUNT_APPLY_URL, { names: store.selected, device: DEVICE });
-          commit({ report: body.report, preview: null, previewDismissed: false, selected: [] });
-          return true;
+          return { ok: true, pending: true, started: false, text: message };
         }
+        if (operation && !operation.running && operation.error) {
+          const message = `同步未完成：${text(operation.error)}`;
+          commit({ report, accountError: message });
+          return { ok: false, started: false, text: message };
+        }
+        commit({
+          report,
+          preview: null,
+          previewDismissed: false,
+          selected: [],
+          ...(fromCode ? { codeDoc: null, codeInput: '' } : {}),
+        });
+        return await waitForApply(kind);
       } catch (error) {
-        commit({ accountError: describe(error) });
-        return false;
+        const message = describe(error);
+        commit({ accountError: message });
+        return { ok: false, text: message };
       } finally {
         commit({ accountBusy: false });
       }
@@ -1905,6 +2008,9 @@ window.__ModuleLoader__.load({
     .dshu-page[data-scheme='light'] .dsu-toast { background: #effdf4; color: #14532d; }
     .dsu-toast svg { width: 15px; height: 15px; flex: none; color: var(--dshu-good); }
     .dsu-toast.bad { background: #3a2224; color: #ffdada; border-color: rgba(248, 113, 113, 0.35); }
+    .dsu-toast.info { background: #1e2a3a; color: #dbeafe; border-color: rgba(96, 165, 250, 0.35); }
+    .dshu-page[data-scheme='light'] .dsu-toast.info { background: #eff6ff; color: #1e3a8a; }
+    .dsu-toast.info svg { color: #60a5fa; }
     .dsu-toast button { border: none; background: transparent; color: inherit; opacity: 0.65; padding: 2px 4px; margin-left: 4px; }
     .dsu-banner { display: flex; align-items: center; gap: 8px; margin-bottom: 11px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--dshu-line); background: var(--dshu-card-2); color: var(--dshu-fg-2); font-size: 12px; }
     .dsu-banner .dsu-spin { border-color: rgba(132, 146, 255, 0.25); border-top-color: var(--dshu-accent-hi); }
@@ -3117,6 +3223,8 @@ window.__ModuleLoader__.load({
       const toastTimer = React.useRef(null);
       const [openRows, setOpenRows] = React.useState(() => new Set());
       const [confirmKill, setConfirmKill] = React.useState(null);
+      const [confirmDiscard, setConfirmDiscard] = React.useState(null);
+      const discardTimer = React.useRef(null);
       const [rollbackPanel, setRollbackPanel] = React.useState(null);
       const [copiedTag, setCopiedTag] = React.useState('');
       const [notice, setNotice] = React.useState(null);
@@ -3197,7 +3305,8 @@ window.__ModuleLoader__.load({
       const refreshBusy = Boolean(state.actionBusy) || Boolean(state.loading) || Boolean(state.upgradeBusy)
         || Boolean(liveForRefresh && (liveForRefresh.running
           || (liveForRefresh.upgradeAll && liveForRefresh.upgradeAll.running)
-          || (liveForRefresh.sync && liveForRefresh.sync.running)))
+          || (liveForRefresh.sync && liveForRefresh.sync.running)
+          || (liveForRefresh.accountSync && liveForRefresh.accountSync.running)))
         || Boolean(state.accountBusy) || Boolean(state.syncBusy);
       React.useEffect(() => {
         if (!refreshPending || refreshBusy) {
@@ -3247,8 +3356,11 @@ window.__ModuleLoader__.load({
         ? display.runtime.capabilities.pluginManager.methods || {}
         : null;
       const supportsApi = (method) => !managerApi || managerApi[method] !== false;
-      const accountBusy = Boolean(state.accountBusy);
-      const anyBusy = Boolean(state.actionBusy) || upgradeRunning || Boolean(state.accountBusy);
+      const accountBusy = Boolean(state.accountBusy) || applyRunning(live);
+      const syncBusy = Boolean(state.syncBusy) || Boolean(live && live.sync && live.sync.running)
+        || Boolean(live && live.accountSync && live.accountSync.running);
+      const anyBusy = Boolean(state.actionBusy) || running || retryingSources
+        || upgradeRunning || accountBusy || syncBusy;
       const statusText = (status) => {
         const value = translate(`status.${status}`);
         return value && value !== `status.${status}` ? value : ({ repaired: '已修复', updated: '已更新', available: '可更新', skipped: '跳过', unknown: '未核对', failed: '失败', current: '最新' }[status] || status);
@@ -3276,7 +3388,8 @@ window.__ModuleLoader__.load({
           : category === 'git' ? 'local' : category;
         const rawStatus = shownStatus(row);
         const repaired = repairSuccess(name);
-        const status = repaired ? 'repaired' : rawStatus;
+        const blocked = text(row.note) === 'incompatible-host';
+        const status = repaired ? 'repaired' : blocked ? 'blocked' : rawStatus;
         const failed = Number(row.runtime && row.runtime.failed) || 0;
         const total = Number(row.runtime && row.runtime.total) || 0;
         const from = text(row.from);
@@ -3297,12 +3410,16 @@ window.__ModuleLoader__.load({
         const optionalMissing = Array.isArray(deps.optionalMissing) ? deps.optionalMissing : [];
         const installable = Array.isArray(deps.installable) ? deps.installable : [];
         const origin = merged === 'local' ? '本地' : merged === 'git' ? 'git' : 'npm';
-        const displayNote = noteText(note);
-        const blocked = text(row.note) === 'incompatible-host';
-        const needsAgent = canUpgrade || missing.length > 0 || failed > 0 || rawStatus === 'failed' || text(row.note) === 'alias-manual';
+        const blockedDetail = blocked
+          ? `需要 DSH ${text(row.requiresHost) || '更高版本'}，当前 ${text(row.hostVersion) || '版本较旧'}`
+          : '';
+        const displayNote = blockedDetail || noteText(note);
+        const needsAgent = canUpgrade || missing.length > 0 || failed > 0 || rawStatus === 'failed' || blocked || text(row.note) === 'alias-manual';
         const filter = (rawStatus === 'failed' || failed > 0) && !repaired
           ? 'problem'
-          : versionIgnored
+          : blocked
+            ? 'blocked'
+            : versionIgnored
             ? 'ignored'
             : !repaired && (['skipped', 'unknown'].includes(rawStatus) || UNVERIFIED_NOTES.has(text(row.note)))
             ? 'unknown'
@@ -3311,12 +3428,13 @@ window.__ModuleLoader__.load({
               : 'current';
         return { row, index, name, category: merged, rawStatus, status, repaired, failed, total, from, to, hasNewer, note, displayNote, canUpgrade, isSelf, selfUpdateable, links, deps, missing, optionalMissing, installable, origin, blocked, needsAgent, filter };
       });
-      const counts = { all: viewAll.length, upgrade: 0, problem: 0, unknown: 0, ignored: 0, current: 0 };
+      const counts = { all: viewAll.length, upgrade: 0, problem: 0, blocked: 0, unknown: 0, ignored: 0, current: 0 };
       for (const item of viewAll) counts[item.filter] += 1;
       const CHIPS = [
         ['all', '全部', ''],
         ...(counts.upgrade > 0 ? [['upgrade', '可更新', 'accent']] : []),
         ...(counts.problem > 0 ? [['problem', '有问题', 'bad']] : []),
+        ...(counts.blocked > 0 ? [['blocked', '需升级 DSH', 'dim']] : []),
         ...(counts.unknown > 0 ? [['unknown', '未核对', 'dim']] : []),
         ...(counts.ignored > 0 ? [['ignored', '已忽略', 'dim']] : []),
         ['current', '已是最新', 'good'],
@@ -3455,7 +3573,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'dsu-act', onClick: () => commit({ previewDismissed: false }) }, '重新查看'));
         }
         const items = sortPickerItems([...preview.items]);
-        const selectable = (item) => item.compatible !== false && !item.local && item.portable !== false;
+        const selectable = (item) => item.compatible !== false && !item.installed && !item.local && item.portable !== false;
         return h('div', { className: 'dsu-picker' },
           h('div', { className: 'dsu-pk-head' },
             h('b', null, preview.source === 'code' ? '从同步码导入' : '从账号快照选择'),
@@ -3478,9 +3596,16 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dsu-pk-grow' }),
             h('button', { type: 'button', className: 'dsu-act', disabled: accountBusy, onClick: () => commit({ previewDismissed: true, accountError: null }) }, '取消'),
             h('button', { type: 'button', className: 'dsu-btn accent', disabled: accountBusy || selectedNames.length === 0, onClick: async () => {
-              const count = selectedNames.length;
-              const ok = await applySelected();
-              if (ok) flash(`已安装并应用 ${count} 个插件`, 'ok');
+              const result = await applySelected();
+              if (result) {
+                if (result.pending) {
+                  commit({ accountError: null });
+                  flash(result.text, 'info');
+                } else {
+                  commit(result.ok ? { accountError: null } : { accountError: result.text });
+                  flash(result.text, result.ok ? 'ok' : 'bad');
+                }
+              }
             } }, accountBusy ? '正在安装…' : `安装所选 (${selectedNames.length})`)),
         );
       };
@@ -3702,7 +3827,7 @@ window.__ModuleLoader__.load({
           : baseRowHint || restoreHint;
         const rollbackView = rollbackPanel && rollbackPanel.name === name ? rollbackPanel : null;
         const rollbackRunning = busy('rollback');
-        const tone = status === 'failed' ? 'bad' : status === 'current' || status === 'repaired' || status === 'updated' ? 'good' : status === 'skipped' || status === 'unknown' ? 'dim' : 'accent';
+        const tone = status === 'failed' ? 'bad' : status === 'current' || status === 'repaired' || status === 'updated' ? 'good' : status === 'skipped' || status === 'unknown' || status === 'blocked' ? 'dim' : 'accent';
         const repo = text(links.repository);
         const source = text(links.source);
         const sourceText = text(links.sourceText);
@@ -3876,14 +4001,28 @@ window.__ModuleLoader__.load({
                     h('button', {
                       type: 'button',
                       className: 'dsu-act danger',
-                      disabled: anyBusy || point.status === 'needs-recovery',
-                      title: point.status === 'needs-recovery' ? '需要恢复的恢复点不能删除' : `删除 ${name}@${point.from} 的这个本地备份，不影响当前安装`,
+                      disabled: anyBusy || deleting,
+                      title: point.status === 'needs-recovery'
+                        ? '需要恢复的恢复点会先二次确认再丢弃；丢弃不会改动当前安装'
+                        : `删除 ${name}@${point.from} 的这个本地备份，不影响当前安装`,
                       onClick: async () => {
-                        const outcome = await runAction(name, 'delete-restore', { id: point.id });
+                        if (point.status === 'needs-recovery' && confirmDiscard !== point.id) {
+                          setConfirmDiscard(point.id);
+                          clearTimeout(discardTimer.current);
+                          discardTimer.current = setTimeout(() => setConfirmDiscard(null), 5000);
+                          flash(`再次点击确认丢弃 ${name}@${point.from} 的失败恢复点；当前安装不会被修改`, 'bad');
+                          return;
+                        }
+                        clearTimeout(discardTimer.current);
+                        setConfirmDiscard(null);
+                        const outcome = await runAction(name, 'delete-restore', {
+                          id: point.id,
+                          force: point.status === 'needs-recovery',
+                        });
                         if (outcome && outcome.ok) flash(`已删除 ${name}@${point.from} 的本地恢复点`, 'ok');
                         else if (outcome && outcome.error) flash(outcome.error, 'bad');
                       },
-                    }, deleting ? '正在删除…' : '删除')));
+                    }, deleting ? '正在删除…' : point.status === 'needs-recovery' && confirmDiscard === point.id ? '确认丢弃' : point.status === 'needs-recovery' ? '放弃并删除' : '删除')));
               })),
               h('p', { className: 'dsu-rdesc' }, '恢复点只是受校验的本地备份，不代表每次更新都能事务化回退。重装旧包后扩展由 DSH 重新加载；若只能恢复文件，会明确提示重启。'))
           : null;
@@ -3954,7 +4093,7 @@ window.__ModuleLoader__.load({
             String(text(row.stage)).startsWith('github') || String(text(row.stage)).startsWith('source')
               ? h('button', { type: 'button', className: 'dsu-btn soft dsu-sm', onClick: () => { if (String(text(row.stage)).startsWith('source')) void runSourceRetry(); else void runCheck(); } }, '重试')
               : null,
-            h('button', { type: 'button', className: 'dsu-btn soft dsu-sm', onClick: () => void runAck('ignore', text(row.key)) }, '忽略')))));
+            h('button', { type: 'button', className: 'dsu-btn soft dsu-sm', disabled: Boolean(state.ackBusy), onClick: () => void runAck('ignore', text(row.key)) }, state.ackBusy === text(row.key) ? '忽略中…' : '忽略')))));
 
       const header = h('div', { className: 'dsu-head' },
         h('div', { className: 'dsu-head-left' },
@@ -3968,6 +4107,18 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'dsu-btn soft', onClick: () => openSheet('sources') }, h(DsuIcon, { name: 'layers', size: 14 }), '插件源'),
           h('button', { type: 'button', className: 'dsu-btn soft', disabled: running, onClick: () => void runCheck() }, running ? h('span', { className: 'dsu-spin' }) : h(DsuIcon, { name: 'refresh', size: 14 }), running ? '检查中…' : translate('panel.check'))));
 
+      React.useEffect(() => {
+        if (!sheet) return undefined;
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            setSheet(null);
+          }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+      }, [sheet]);
+
       return h('div', { className: 'dshu-page dsu-shell' },
         h('style', null, CSS),
         header,
@@ -3980,7 +4131,7 @@ window.__ModuleLoader__.load({
               h('select', { className: 'dsu-select', value: state.sortMode || 'default', 'aria-label': '排序方式', onChange: (event) => commit({ sortMode: event.target.value, page: 1 }) },
                 SORT_MODES.map((mode) => h('option', { key: mode, value: mode }, translate(`panel.sort.${mode}`) || mode)))),
             h('button', { type: 'button', className: `dsu-btn ${upgradeRunning ? '' : 'accent'}`, disabled: anyBusy || pickMode || !supportsApi('updateBundle') || counts.upgrade === 0 && !upgradeAll, onClick: () => void runUpgradeAll(), title: !supportsApi('updateBundle') ? '当前 DSH 未提供必要的升级接口' : pickMode ? '正在卸载模式中，退出后再升级' : '逐个升级所有有新版本的插件' }, upgradeRunning ? h('span', { className: 'dsu-spin' }) : null, upgradeRunning ? '正在升级…' : `${translate('panel.upgradeAll') || '一键升级'} (${Object.values(viewAll).filter((item) => item.canUpgrade && !item.isSelf).length})`),
-            h('button', { type: 'button', className: `dsu-btn dsu-bulk${pickMode ? ' on' : ''}`, disabled: anyBusy || !supportsApi('removeBundle'), title: !supportsApi('removeBundle') ? '当前 DSH 未提供卸载接口' : pickMode ? '退出卸载模式' : '卸载插件：点开后勾选要卸载的插件', 'aria-label': pickMode ? '退出卸载模式' : '卸载插件', 'aria-pressed': pickMode, onClick: () => { setConfirmKill(null); commit(pickMode ? { pickMode: false, selected: [] } : { pickMode: true, selected: [] }); } }, h(DsuIcon, { name: pickMode ? 'close' : 'retire', size: 13 }), pickMode ? '退出' : '卸载'))),
+            h('button', { type: 'button', className: `dsu-btn dsu-bulk${pickMode ? ' on' : ''}`, disabled: anyBusy || !supportsApi('removeBundle'), title: !supportsApi('removeBundle') ? '当前 DSH 未提供卸载接口' : pickMode ? '退出卸载模式' : '卸载插件：点开后勾选要卸载的插件', 'aria-label': pickMode ? '退出卸载模式' : '卸载插件', 'aria-pressed': pickMode, onClick: () => { setConfirmKill(null); commit(pickMode ? { pickMode: false, selected: [] } : { pickMode: true, selected: [], preview: null, previewDismissed: false, accountError: null }); } }, h(DsuIcon, { name: pickMode ? 'close' : 'retire', size: 13 }), pickMode ? '退出' : '卸载'))),
         running ? h('div', { className: 'dsu-banner' }, h('span', { className: 'dsu-spin' }), running && display && display.phase ? `正在检查… ${text(display.phase)}` : '正在检查插件与插件源…') : null,
         upgradeRunning ? h('div', { className: 'dsu-banner dsu-taskbar', role: 'status', 'aria-live': 'polite' },
           h('span', { className: 'dsu-spin', 'aria-hidden': 'true' }),
@@ -3995,7 +4146,7 @@ window.__ModuleLoader__.load({
         renderErrorGroup(warningRows, true),
         h('div', { className: 'dsu-card' },
           h('div', { className: 'dsu-list-head' },
-            h('input', { type: 'checkbox', className: 'dsu-check', disabled: !supportsApi('removeBundle'), 'aria-label': pickMode ? '全选或取消全选当前页可卸载插件' : '进入批量卸载模式', title: !supportsApi('removeBundle') ? '当前 DSH 未提供卸载接口' : pickMode ? '全选或取消全选当前页' : '进入批量卸载模式', checked: pickMode && allVisibleSelected, onChange: (event) => { const on = event.target.checked; setConfirmKill(null); if (!pickMode) { commit({ pickMode: true, selected: on ? selectableRows.map((item) => item.name) : [] }); return; } const next = new Set(selectedNames); for (const item of selectableRows) { if (on) next.add(item.name); else next.delete(item.name); } commit({ selected: Array.from(next) }); } }),
+            h('input', { type: 'checkbox', className: 'dsu-check', disabled: !supportsApi('removeBundle'), 'aria-label': pickMode ? '全选或取消全选当前页可卸载插件' : '进入批量卸载模式', title: !supportsApi('removeBundle') ? '当前 DSH 未提供卸载接口' : pickMode ? '全选或取消全选当前页' : '进入批量卸载模式', checked: pickMode && allVisibleSelected, onChange: (event) => { const on = event.target.checked; setConfirmKill(null); if (!pickMode) { commit({ pickMode: true, selected: on ? selectableRows.map((item) => item.name) : [], preview: null, previewDismissed: false, accountError: null }); return; } const next = new Set(selectedNames); for (const item of selectableRows) { if (on) next.add(item.name); else next.delete(item.name); } commit({ selected: Array.from(next) }); } }),
             h('span', { className: 'dsu-th name' }, '名称'),
             h('span', { className: 'dsu-th ext' }, '扩展'),
             h('span', { className: 'dsu-th ver' }, '版本'),
@@ -4031,7 +4182,7 @@ window.__ModuleLoader__.load({
         sheet ? h('div', { className: 'dsu-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': sheet === 'settings' ? '同步与自检' : '插件源管理', onMouseDown: (event) => { if (event.target === event.currentTarget) setSheet(null); } },
           h('div', { className: 'dsu-scrim', onClick: () => setSheet(null) }),
           h('div', { className: 'dsu-sheet' }, sheet === 'settings' ? renderSettings() : renderSources())) : null,
-        notice ? h('div', { className: `dsu-toast${notice.tone === 'bad' ? ' bad' : ''}`, role: 'status' }, h(DsuIcon, { name: notice.tone === 'bad' ? 'close' : 'check', size: 15 }), h('span', null, notice.text), h('button', { type: 'button', 'aria-label': '关闭提示', onClick: () => setNotice(null) }, '×')) : null,
+        notice ? h('div', { className: `dsu-toast${notice.tone === 'bad' ? ' bad' : notice.tone === 'info' ? ' info' : ''}`, role: 'status' }, h(DsuIcon, { name: notice.tone === 'bad' ? 'close' : notice.tone === 'info' ? 'refresh' : 'check', size: 15 }), h('span', null, notice.text), h('button', { type: 'button', 'aria-label': '关闭提示', onClick: () => setNotice(null) }, '×')) : null,
       );
     }
 
@@ -4044,9 +4195,47 @@ window.__ModuleLoader__.load({
           const locale = ctx.get('locale');
           if (locale) {
             try {
-              const snapshot = locale.getSnapshot?.() ?? locale.getLocale?.();
-              const id = snapshot?.id ?? snapshot?.locale;
-              if (typeof id === 'string' && id.toLowerCase().startsWith('en')) activeLocale = 'en';
+              // DSH 0.4 exposes { active, locales, revision }; older hosts used
+              // id/locale. Accept a string too so a tiny locale stub still works.
+              // Only zh and en dictionaries are registered; other active
+              // locales resolve to English through the service fallback chain.
+              let seenRevision = null;
+              const readSnapshot = () => {
+                try {
+                  return locale.getSnapshot?.() ?? locale.getLocale?.() ?? null;
+                } catch {
+                  return null;
+                }
+              };
+              const applySnapshot = (snapshot) => {
+                if (!snapshot) return;
+                const revision = typeof snapshot === 'object' && Number.isFinite(snapshot.revision)
+                  ? snapshot.revision
+                  : null;
+                // A queued older snapshot must not switch the language back.
+                if (revision !== null && seenRevision !== null && revision < seenRevision) return;
+                const id = typeof snapshot === 'string'
+                  ? snapshot
+                  : snapshot?.active ?? snapshot?.id ?? snapshot?.locale ?? snapshot?.code;
+                let next = activeLocale;
+                if (typeof id === 'string' && id) next = id.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+                let changed = next !== activeLocale;
+                activeLocale = next;
+                if (revision !== null && revision !== seenRevision) {
+                  seenRevision = revision;
+                  changed = true;
+                }
+                if (changed) commit({ localeRevision: (store.localeRevision || 0) + 1 });
+              };
+              applySnapshot(readSnapshot() ?? locale.getLocale?.());
+              if (typeof locale.subscribe === 'function') {
+                const removeLocale = locale.subscribe((snapshot) => {
+                  // The real service passes no argument; read the latest
+                  // snapshot so a queued older callback cannot win.
+                  applySnapshot(readSnapshot() ?? snapshot);
+                });
+                if (typeof removeLocale === 'function') disposers.push(removeLocale);
+              }
               const removeZh = locale.register(NS, 'zh', COPY.zh);
               const removeEn = locale.register(NS, 'en', COPY.en);
               if (typeof removeZh === 'function') disposers.push(removeZh);
@@ -4070,6 +4259,9 @@ window.__ModuleLoader__.load({
                   );
                 };
               }
+              // Dictionary registration can bump the revision without a
+              // language switch; make sure the rendered copy catches up.
+              applySnapshot(readSnapshot() ?? locale.getLocale?.());
             } catch {
               /* the built-in copy stays */
             }

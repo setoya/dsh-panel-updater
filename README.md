@@ -1,14 +1,14 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.2/docs/assets/readme-banner.svg" width="920" alt="dsh-panel-updater — 该更新的更新，该保留的保留。">
+  <img src="https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.3/docs/assets/readme-banner.svg" width="920" alt="dsh-panel-updater — 该更新的更新，该保留的保留。">
   <h1>dsh-panel-updater</h1>
   <p><strong>DeepSeek Harness 的侧栏更新器：看清版本、依赖和扩展；每一次操作，都留下可验证的退路。</strong></p>
   <p>
-    <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/README.md"><strong>简体中文</strong></a> · <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/README.en.md">English</a>
+    <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/README.md"><strong>简体中文</strong></a> · <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/README.en.md">English</a>
   </p>
   <p>
     <a href="https://www.npmjs.com/package/dsh-panel-updater"><img src="https://img.shields.io/npm/v/dsh-panel-updater?style=flat-square&logo=npm&color=2563eb" alt="npm 版本"></a>
     <a href="https://github.com/setoya/dsh-panel-updater/releases/latest"><img src="https://img.shields.io/github/v/release/setoya/dsh-panel-updater?style=flat-square&label=release&color=8b5cf6" alt="GitHub Release"></a>
-    <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/LICENSE"><img src="https://img.shields.io/github/license/setoya/dsh-panel-updater?style=flat-square&color=22c55e" alt="MIT 许可证"></a>
+    <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/LICENSE"><img src="https://img.shields.io/github/license/setoya/dsh-panel-updater?style=flat-square&color=22c55e" alt="MIT 许可证"></a>
     <a href="https://github.com/setoya/dsh-panel-updater"><img src="https://img.shields.io/github/stars/setoya/dsh-panel-updater?style=flat-square&logo=github&label=stars&color=7c3aed" alt="GitHub 星标"></a>
     <a href="https://dshopen.org/zh/plugins/dsh-panel-updater/"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fdshopen.polang.workers.dev%2Fbadge%2Fdsh-panel-updater.json&amp;style=flat-square" alt="开放插件市场"></a>
   </p>
@@ -18,7 +18,7 @@
 
 装到十几个插件之后，麻烦的其实只有三件事：**谁该更新、为什么不工作了、出问题怎么退回去**。更新器围绕这三件事工作，同时提供插件源管理、跨设备迁移和可选择的自动更新。
 
-> 本文介绍插件当前的安装、功能和边界。各版本的具体变化、修复与升级提醒记录在 [GitHub Releases](https://github.com/setoya/dsh-panel-updater/releases)；界面展示见[预览图库](https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/docs/PREVIEWS.md)。
+> 本文介绍插件当前的安装、功能和边界。各版本的具体变化、修复与升级提醒记录在 [GitHub Releases](https://github.com/setoya/dsh-panel-updater/releases)；界面展示见[预览图库](https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/docs/PREVIEWS.md)。
 
 ---
 
@@ -80,9 +80,9 @@ npm 安装的更新器会出现自己的升级提示。展开自己的行点「�
 
 宽面板的列表保持四列，窄面板自动折成紧凑两行；同步码、插件源和后台自检收进两个按钮打开的浮层。卸载统一从标题栏红色「卸载」进入多选模式，需再次确认才执行；更新器不会卸载自己。
 
-![恢复点面板：列表提示可回滚版本与恢复点数量，展开后可还原或删除](https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.2/docs/previews/v1.2.0-restore-points.png)
+![恢复点面板：列表提示可回滚版本与恢复点数量，展开后可还原或删除](https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.3/docs/previews/v1.2.0-restore-points.png)
 
-*界面示意使用只读夹具和虚构数据，不代表当前机器的安装或运行状态。更多状态见[预览图库](https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/docs/PREVIEWS.md)。*
+*界面示意使用只读夹具和虚构数据，不代表当前机器的安装或运行状态。更多状态见[预览图库](https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/docs/PREVIEWS.md)。*
 
 ---
 
@@ -127,26 +127,30 @@ dsh plugin add dsh-panel-updater
 
 - **接口要求宿主认证**：所有路由经 `ctx.connection.admit` 校验 DSH 浏览器会话以及 cookie、Host、Origin。未认证请求返回 `401`，跨站或 DNS rebinding 的 Host 返回 `403`；当前 profile 没有认证服务时返回 `503`，没有「只认回环地址」的退路。
 - **外部网络范围有限**：只访问 npm、GitHub（查询 Release 与下载发布归档）以及你主动配置的插件源；没有遥测或统计上报。
-- **本机路径有白名单**：「本地」入口只允许当前 profile、DSH home 和实际的本地 `file:` / `link:` 目录；拒绝网络共享路径。
+- **本机路径按真实路径校验**：「本地」入口只允许当前 profile、DSH home 和实际的本地 `file:` / `link:` 目录；校验前先解析符号链接与目录联接，拒绝网络共享路径，避免通过链接跳出白名单。
+- **安装来源只接受受支持的形式**：安装 spec 只接受受支持的 registry、npm 别名、Git（https/ssh）与 HTTPS 归档；拒绝本地路径、URL 用户信息、危险协议以及凭据型 query/fragment。同步码导入只保留通过校验的来源，账号快照导出与预览不包含凭据。
+- **状态文件原子写入**：设置、更新历史、自更新交接与账号快照都先写临时文件，再原子替换；历史、自更新交接和账号快照会保留上一份可读的 `.bak`，主文件损坏时可回退到最近一份可读备份（设置文件没有备份回退）。
+- **请求与下载有上限**：更新器 API 的请求体上限为 512 KiB；GitHub Release 归档只从 GitHub 的 HTTPS 主机下载，最多跟随 5 次重定向，并对声明大小与实际读取字节数执行 80 MiB 上限检查。
 - **历史与恢复点留在本机**：
   - `<profile>/dsh-updater-history.json` 保存插件名、来源、操作版本、时间、类型与结果，不存下载地址或凭据。
-  - `<profile>/dsh-updater-checkpoints/` 保存受校验的本地恢复点。默认每个插件最多 8 份、单包 256 MiB、合计 512 MiB、单包文件枚举上限 30,000；不上传，也**不备份**会话、凭据、用户文档或任意插件运行数据。
+  - `<profile>/dsh-updater-checkpoints/` 保存受校验的本地恢复点。默认每个插件最多 8 份、单包 256 MiB、合计 512 MiB、单包文件枚举上限 30,000；不上传，也**不备份**会话、凭据、用户文档或任意插件运行数据。恢复前按清单校验插件包与声明文件的摘要；清理时跳过标记为 `needs-recovery` 的旧点和本次目标，空间不足时拒绝新建恢复点，不删除已有目标。
   - `<profile>/dsh-updater-self-update.json` 保存一次性自更新交接的版本、阶段与结果，不存下载地址、token 或路径；更新器不为自身写回滚历史。
+- **取消与并发语义**：宿主返回 `cancelled` 时按失败回滚，不写入成功历史；并发检查会在当前操作结束后排队执行一次新的检查，`retry-sources` 与检查、变更操作串行执行。
 - **回滚不是重装任何来源的万能按钮**：任意旧版回滚仅适用于普通 npm registry 与 npm 别名（GitHub Release `.tgz`、目录、Git 安装没有 npm 历史）。安装或卸载本身不算回滚；改变安装来源后不沿用旧来源的更新记录。
 - **部分能力依赖外部服务**：GitHub 匿名 API 有频率限制，达到后改读公开 Releases 页面；两者都失败会说明限流并稍后再试。插件源是否可读、是否包含某个插件由该目录决定，缓存只用于临时容错。
 - **账号快照不是云服务**：快照在本机，跨设备请用同步码，或自行把它放进同步盘。
 - **恢复点不是系统快照**：DSH 的包管理器仍是安装主路径；只有它恢复失败才走校验文件兜底，其覆盖范围仅限该插件包及本次声明文件，不保证事务化回退其它插件或并发编辑。
 
-报告安全问题请按 [SECURITY.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/SECURITY.md) 私下提交，不要在公开 issue 中贴凭据、token 或私人机器信息。
+报告安全问题请按 [SECURITY.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/SECURITY.md) 私下提交，不要在公开 issue 中贴凭据、token 或私人机器信息。
 
 ---
 
 ## 参与贡献
 
-欢迎报告问题、提出建议或提交代码。开始前请阅读 [CONTRIBUTING.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/CONTRIBUTING.md)；其中包含本地验证、代码约定和发布流程。安全报告请不要开公开 issue，使用 [SECURITY.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/SECURITY.md) 中的私下渠道。
+欢迎报告问题、提出建议或提交代码。开始前请阅读 [CONTRIBUTING.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/CONTRIBUTING.md)；其中包含本地验证、代码约定和发布流程。安全报告请不要开公开 issue，使用 [SECURITY.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/SECURITY.md) 中的私下渠道。
 
 各版本的变化、修复与升级说明统一记录在 [GitHub Releases](https://github.com/setoya/dsh-panel-updater/releases)。
 
 ## 许可证
 
-[MIT](https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/LICENSE) © setoya
+[MIT](https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/LICENSE) © setoya

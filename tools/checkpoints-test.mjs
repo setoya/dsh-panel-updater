@@ -78,7 +78,7 @@ try {
 
   // Pinned recovery points are not silently deleted by normal cleanup.
   await setCheckpointStatus(profile, checkpoint.id, 'needs-recovery');
-  await assert.rejects(() => deleteCheckpoint(profile, checkpoint.id), /不会删除/);
+  await assert.rejects(() => deleteCheckpoint(profile, checkpoint.id), /确认放弃恢复点/);
   for (let i = 0; i < 9; i += 1) {
     await createCheckpoint({ profileDir: profile, name: '@scope/demo', expectedFrom: '1.2.3', action: 'safety' });
   }

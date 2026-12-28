@@ -1,14 +1,14 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.2/docs/assets/readme-banner-en.svg" width="920" alt="dsh-panel-updater — Update with confidence. Keep a way back.">
+  <img src="https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.3/docs/assets/readme-banner-en.svg" width="920" alt="dsh-panel-updater — Update with confidence. Keep a way back.">
   <h1>dsh-panel-updater</h1>
   <p><strong>A sidebar updater for DeepSeek Harness: understand versions, dependencies and extensions — and keep a verified way back.</strong></p>
   <p>
-    <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/README.md">简体中文</a> · <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/README.en.md"><strong>English</strong></a>
+    <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/README.md">简体中文</a> · <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/README.en.md"><strong>English</strong></a>
   </p>
   <p>
     <a href="https://www.npmjs.com/package/dsh-panel-updater"><img src="https://img.shields.io/npm/v/dsh-panel-updater?style=flat-square&logo=npm&color=2563eb" alt="npm version"></a>
     <a href="https://github.com/setoya/dsh-panel-updater/releases/latest"><img src="https://img.shields.io/github/v/release/setoya/dsh-panel-updater?style=flat-square&label=release&color=8b5cf6" alt="GitHub release"></a>
-    <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/LICENSE"><img src="https://img.shields.io/github/license/setoya/dsh-panel-updater?style=flat-square&color=22c55e" alt="MIT license"></a>
+    <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/LICENSE"><img src="https://img.shields.io/github/license/setoya/dsh-panel-updater?style=flat-square&color=22c55e" alt="MIT license"></a>
     <a href="https://github.com/setoya/dsh-panel-updater"><img src="https://img.shields.io/github/stars/setoya/dsh-panel-updater?style=flat-square&logo=github&label=stars&color=7c3aed" alt="GitHub stars"></a>
     <a href="https://dshopen.org/zh/plugins/dsh-panel-updater/"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fdshopen.polang.workers.dev%2Fbadge%2Fdsh-panel-updater.json&amp;style=flat-square" alt="dshopen plugin market"></a>
   </p>
@@ -18,7 +18,7 @@
 
 Once a profile has a dozen plugins, only three questions really matter: **what should be updated, why is something broken, and how do I get back if a change goes wrong?** The updater is built around those questions, with plugin-source management, cross-device migration and optional automation alongside them.
 
-> This page describes the plugin's current installation, features and boundaries. Release-specific changes, fixes and upgrade notes live in [GitHub Releases](https://github.com/setoya/dsh-panel-updater/releases). For interface illustrations, see the [preview gallery](https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/docs/PREVIEWS.md).
+> This page describes the plugin's current installation, features and boundaries. Release-specific changes, fixes and upgrade notes live in [GitHub Releases](https://github.com/setoya/dsh-panel-updater/releases). For interface illustrations, see the [preview gallery](https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/docs/PREVIEWS.md).
 
 ---
 
@@ -80,9 +80,9 @@ The panel works in DSH desktop and web interfaces and follows the host palette b
 
 Wide layouts stay in four columns; narrow ones fold into two compact lines. Sync codes, plugin sources and background check settings open in two focused sheets. Uninstall lives in one red header action that enters multi-select mode and requires confirmation; the updater never uninstalls itself.
 
-![Restore-point panel showing rollback and restore-point hints, with actions to restore or delete points](https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.2/docs/previews/v1.2.0-restore-points.png)
+![Restore-point panel showing rollback and restore-point hints, with actions to restore or delete points](https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.3/docs/previews/v1.2.0-restore-points.png)
 
-*Illustrations use a read-only fixture and fictional data; they are not live installation or runtime status. More states are shown in the [preview gallery](https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/docs/PREVIEWS.md).*
+*Illustrations use a read-only fixture and fictional data; they are not live installation or runtime status. More states are shown in the [preview gallery](https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/docs/PREVIEWS.md).*
 
 ---
 
@@ -127,26 +127,30 @@ Change these in the “Sync & checks” sheet at the top. They are stored in `<p
 
 - **Routes require host authentication.** Every route validates the DSH browser session plus cookie, Host and Origin through `ctx.connection.admit`. An unauthenticated request gets `401`; a cross-site or DNS-rebinding Host gets `403`; a profile without an authentication service gets `503`. There is no loopback-only shortcut.
 - **Limited external traffic.** The updater contacts npm, GitHub for Release lookups and published archive downloads, and only the plugin sources you configure. It sends no telemetry or usage analytics.
-- **Local paths are allowlisted.** “Local” opens only the active profile, DSH home and real local `file:` / `link:` directories. Network shares are rejected.
+- **Local paths are checked by real path.** “Local” opens only the active profile, DSH home and real local `file:` / `link:` directories. Symlinks and junctions are resolved before the allowlist check, and network shares are rejected, so a link cannot escape the allowlist.
+- **Install sources are restricted to supported forms.** An install spec accepts only supported registry packages, npm aliases, Git (https/ssh) and HTTPS archives; local paths, URL userinfo, unsafe schemes and credential-bearing query/fragment parts are rejected. Sync-code import keeps only specs that pass the same check, and account-snapshot exports and previews omit credentials.
+- **State files are written atomically.** Settings, update history, the self-update hand-off and account snapshots are first written to a temporary file and then replaced atomically. History, the self-update hand-off and account snapshots keep the last readable `.bak`, so a damaged primary can fall back to the latest readable copy. Settings use the same atomic replace but have no backup fallback.
+- **Request and download limits.** Updater API request bodies are capped at 512 KiB. GitHub Release archives are downloaded only from HTTPS hosts on GitHub, follow at most five redirects, and are checked against an 80 MiB limit using both the declared size and bytes actually read.
 - **History and restore points stay local.**
   - `<profile>/dsh-updater-history.json` stores plugin names, source type, operation versions, time, kind and result — not download URLs or credentials.
-  - `<profile>/dsh-updater-checkpoints/` holds checksummed local restore points. Defaults: eight per plugin, 256 MiB per package, 512 MiB total and 30,000 files enumerated per package. They are never uploaded and **do not back up** chats, credentials, user documents or arbitrary plugin runtime data.
+  - `<profile>/dsh-updater-checkpoints/` holds checksummed local restore points. Defaults: eight per plugin, 256 MiB per package, 512 MiB total and 30,000 files enumerated per package. They are never uploaded and **do not back up** chats, credentials, user documents or arbitrary plugin runtime data. Before restoring, the updater checks the manifests and digests of the package and declaration files; cleanup skips old points marked `needs-recovery` and the target of the current restore, and refuses to create a new point when space is insufficient instead of deleting an existing target.
   - `<profile>/dsh-updater-self-update.json` stores versions, phase and result for one-time self-update handoff, without download URLs, tokens or paths. The updater writes no rollback history for itself.
+- **Cancellation and concurrency semantics.** A host `cancelled` result is treated as a failure and rolled back, with no success history written. A concurrent check is queued and runs once after the current operation; `retry-sources` is serialized with checks and mutations.
 - **Rollback is not a universal install-anything button.** Arbitrary older versions apply only to regular npm registry and npm-alias installs; GitHub Release `.tgz`, directories and Git installs have no npm history. Installing or uninstalling is not a rollback, and changing installation source does not reuse history from the old source.
 - **Some features depend on external services.** Anonymous GitHub API calls are rate-limited; the updater then reads the public Releases pages. If both fail it reports throttling and tries again later. Whether a source is readable and lists a plugin is up to that catalog; cached results are only a temporary fallback.
 - **An account snapshot is not a cloud service.** It stays on this machine. Use sync codes across devices, or put the snapshot in storage you already sync yourself.
 - **A restore point is not a system snapshot.** DSH's package manager remains the primary install path; checksum-verified files are used only when it fails to restore. That fallback covers the plugin package and the declaration files for that operation, not transactional rollback of other plugins or concurrent edits.
 
-Report security issues privately as described in [SECURITY.en.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/SECURITY.en.md). Do not put credentials, tokens or private machine details in a public issue.
+Report security issues privately as described in [SECURITY.en.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/SECURITY.en.md). Do not put credentials, tokens or private machine details in a public issue.
 
 ---
 
 ## Contributing
 
-Issues, ideas and code contributions are welcome. Read [CONTRIBUTING.en.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/CONTRIBUTING.en.md) before starting; it covers local verification, code conventions and the release process. For security reports, please use the private channel in [SECURITY.en.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/SECURITY.en.md) instead of a public issue.
+Issues, ideas and code contributions are welcome. Read [CONTRIBUTING.en.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/CONTRIBUTING.en.md) before starting; it covers local verification, code conventions and the release process. For security reports, please use the private channel in [SECURITY.en.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/SECURITY.en.md) instead of a public issue.
 
 Release-specific changes, fixes and upgrade notes are recorded in [GitHub Releases](https://github.com/setoya/dsh-panel-updater/releases).
 
 ## License
 
-[MIT](https://github.com/setoya/dsh-panel-updater/blob/v1.2.2/LICENSE) © setoya
+[MIT](https://github.com/setoya/dsh-panel-updater/blob/v1.2.3/LICENSE) © setoya
