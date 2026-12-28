@@ -9,7 +9,7 @@
 - 先搜索 [Issues](https://github.com/setoya/dsh-panel-updater/issues) 和已有 PR，避免重复。
 - Bug 报告请附 **更新器版本、DSH 版本、操作系统、复现步骤、实际结果、预期结果**。日志请先去掉 cookie、token、同步码、账号快照、私有插件源地址和本机用户名。
 - 一般使用问题、功能建议可以直接开 issue；涉及可利用漏洞的报告请按 [SECURITY.md](./SECURITY.md) 私下提交，不要先发公开 issue。
-- 参与即表示你同意以 [MIT License](./LICENSE) 授权你的贡献，并遵守基本的尊重与善意沟通原则。
+- 参与即表示你同意以 [MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE) 授权你的贡献，并遵守基本的尊重与善意沟通原则。
 
 ## 本地开发
 

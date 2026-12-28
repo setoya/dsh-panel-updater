@@ -23,7 +23,7 @@ Please include the affected updater version or commit, DSH version, OS and insta
 
 Never send npm tokens, GitHub credentials, cookies, real sync codes containing private data, account snapshots, private source contents or unrelated local files. Redact before sharing anything publicly.
 
-Maintainers will acknowledge reports as soon as practical, normally within seven days, and coordinate remediation, verification and disclosure with the reporter. This is an MIT-licensed community project with no bug bounty. Allow reasonable time for a fix before publishing exploitation details or testing against real users.
+Maintainers will acknowledge reports as soon as practical, normally within seven days, and coordinate remediation, verification and disclosure with the reporter. This is a source-available community project under the MIT + NO CLAUDE License (MITNC-1.0), not an OSI-approved open-source license, and it has no bug bounty. Allow reasonable time for a fix before publishing exploitation details or testing against real users.
 
 ## In scope
 

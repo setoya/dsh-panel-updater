@@ -9,7 +9,7 @@ Thanks for helping improve `dsh-panel-updater`, a DeepSeek Harness (DSH) sidebar
 - Search [existing issues](https://github.com/setoya/dsh-panel-updater/issues) and pull requests first.
 - Bug reports should include the updater version, DSH version, OS, reproduction steps, actual result and expected result. Remove cookies, tokens, sync codes, account snapshots, private source URLs, absolute profile paths and usernames from logs.
 - Report exploitable vulnerabilities privately as described in [SECURITY.en.md](./SECURITY.en.md), not in a public issue.
-- By contributing, you agree that your changes are licensed under the repository's [MIT License](./LICENSE). Be respectful and keep discussion constructive.
+- By contributing, you agree that your changes are licensed under the repository's [MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE). Be respectful and keep discussion constructive.
 
 ## Development
 
