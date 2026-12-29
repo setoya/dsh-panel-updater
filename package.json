@@ -1,7 +1,7 @@
 {
   "name": "dsh-panel-updater",
-  "version": "1.2.4",
-  "description": "Trustworthy sidebar updater for DeepSeek Harness: inspect and update plugins and the npm-installed updater itself, keep checksummed local restore points with automatic recovery on failed updates, roll back registry or npm-alias installs, hold one offered version, repair dependencies or extensions, uninstall safely, manage plugin sources, and move your setup with masked sync codes.",
+  "version": "1.2.5",
+  "description": "Trustworthy sidebar updater for DeepSeek Harness: inspect and update plugins (including supported npm registry archives) and the npm-installed updater itself, keep checksummed local restore points with automatic recovery on failed updates, roll back eligible npm installs, hold one offered version, repair dependencies or extensions, uninstall safely, manage plugin sources, and move your setup with masked sync codes.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "icon": "./icon.svg",

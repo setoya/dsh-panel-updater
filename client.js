@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
     /** Rows per page offered in the plugin card head. */
     const PAGE_SIZES = [10, 20, 30];
     const DEFAULT_PAGE_SIZE = 20;
-    /** A report older than this is re-checked when the panel opens. */
+    /** With scheduled checks off, a report older than this is re-checked on open. */
     const STALE_REPORT_MINUTES = 5;
     /** Sort choices for the plugin list; `default` keeps the actionable rows first. */
     const SORT_MODES = ['default', 'name', 'install-new', 'install-old'];
@@ -73,8 +73,8 @@ window.__ModuleLoader__.load({
         return 'desktop';
       }
     })();
-    /** Idle poll so the sidebar dot stays truthful without opening the panel. */
-    const POLL_MS = 8_000;
+    /** Idle read of the cached Host report; never starts a network check. */
+    const POLL_MS = 30_000;
     /** Notes that mean "the source could not be asked", not "already newest". */
     const UNVERIFIED_NOTES = new Set(['not-updatable', 'not-found', 'no-compatible-version', 'github-rate-limited', 'api-unavailable']);
     const INTERVAL_CHOICES = [15, 30, 60, 120, 240, 480, 720];
@@ -255,7 +255,7 @@ window.__ModuleLoader__.load({
         'sync.unreadable': '文件读取失败：{reason}',
         'settings.title': '后台自检',
         'settings.autoCheck': '按间隔自动检查',
-        'settings.autoCheckHint': '关闭后只有打开面板或手动点击时才检查。',
+        'settings.autoCheckHint': '开启时由定时器检查，打开面板只显示已有结果；关闭后打开面板会在报告超过 5 分钟时检查，随时可点「立即检查」。',
         'settings.interval': '检查间隔',
         'settings.startup': '启动时检查一次',
         'settings.autoUpdate': '发现新版本自动安装',
@@ -309,13 +309,14 @@ window.__ModuleLoader__.load({
         'status.skipped': '跳过',
         'status.unknown': '未核对',
         'status.failed': '失败',
+        'status.ignored': '已忽略',
         'note.self': '不自动更新自身',
         'note.self-auto': '发现新版本时自动更新并重载',
         'note.self-local': '本地或自定义安装，不覆盖源码',
         'note.self-updated': '已更新并载入新版本',
         'note.self-update-failed': '更新未完成，当前仍运行原版本',
         'note.git': '随源仓库更新',
-        'note.not-updatable': '本地安装，无源可拉取',
+        'note.not-updatable': '当前安装来源无法自动检查更新',
         'note.not-found': '源中未找到该包',
         'note.no-compatible-version': '源中有新版本但不可用',
         'note.incompatible-host': '新版本要求更高版本的 DSH，已跳过',
@@ -330,6 +331,7 @@ window.__ModuleLoader__.load({
         'note.update-threw': '更新异常',
         'note.alias-manual': 'npm 别名安装，需手动升级',
         'note.version-ignored': '已忽略此版本，不会自动安装',
+        'note.unverified-ignored': '已忽略未核对提示，展开后可以恢复',
         'note.checkpoint-failed': '无法保存恢复点，已取消更新',
         'note.update-failed-restored': '更新失败，已自动恢复旧版本',
         'note.recovery-needed': '更新失败，自动恢复未完成；请用恢复点重试',
@@ -523,7 +525,7 @@ window.__ModuleLoader__.load({
         'sync.unreadable': 'Could not read the file: {reason}',
         'settings.title': 'Background checks',
         'settings.autoCheck': 'Check on a schedule',
-        'settings.autoCheckHint': 'Off means checking only when you open this panel.',
+        'settings.autoCheckHint': 'While on, the schedule owns checks and opening the panel only shows the saved result. When off, opening checks a report older than 5 minutes; Check now always works.',
         'settings.interval': 'Interval',
         'settings.startup': 'Check once at startup',
         'settings.autoUpdate': 'Install new versions automatically',
@@ -577,13 +579,14 @@ window.__ModuleLoader__.load({
         'status.skipped': 'Skipped',
         'status.unknown': 'Not checked',
         'status.failed': 'Failed',
+        'status.ignored': 'Ignored',
         'note.self': 'Never updates itself',
         'note.self-auto': 'Updates and reloads itself when a release is available',
         'note.self-local': 'Local or custom install; its source files are never replaced',
         'note.self-updated': 'Updated and running the new version',
         'note.self-update-failed': 'Update did not finish; the original version is still running',
         'note.git': 'Follows its repository',
-        'note.not-updatable': 'Local install; no source to pull',
+        'note.not-updatable': 'This install source cannot be checked automatically',
         'note.not-found': 'Not published on the source',
         'note.no-compatible-version': 'A newer version exists but is unusable',
         'note.incompatible-host': 'The newer release needs a newer DSH; skipped',
@@ -598,6 +601,7 @@ window.__ModuleLoader__.load({
         'note.update-threw': 'Update failed',
         'note.alias-manual': 'npm alias install; upgrade manually',
         'note.version-ignored': 'This version is ignored and will not be installed automatically',
+        'note.unverified-ignored': 'Unverified notice ignored; restore it from the expanded details',
         'note.checkpoint-failed': 'Could not save a restore point; the update was cancelled',
         'note.update-failed-restored': 'Update failed; the previous version was restored automatically',
         'note.recovery-needed': 'Update failed and automatic recovery did not finish; retry from a restore point',
@@ -1009,7 +1013,8 @@ window.__ModuleLoader__.load({
         const body = await postJson(ACTION_URL, { name, action, ...extra });
         const clear = store.errorSource === 'action' ? { error: null, errorSource: null } : {};
         const outcome = body.action ?? { ok: true, name, action };
-        commit({ report: body.report, lastAction: { ...outcome, name: outcome.name ?? name, action, at: Date.now() }, ...clear });
+        const settings = body.report?.settings ? { settings: body.report.settings } : {};
+        commit({ report: body.report, ...settings, lastAction: { ...outcome, name: outcome.name ?? name, action, at: Date.now() }, ...clear });
         return outcome;
       } catch (error) {
         commit({ error: describe(error), errorSource: 'action' });
@@ -3217,6 +3222,23 @@ window.__ModuleLoader__.load({
       { id: 'dshfind', mark: 'F', name: 'DSH Find', note: '搜索', desc: 'dshfind 的社区搜索索引 · 约 1.25 万条。', url: 'https://api.dshfind.com/market/dsh-index.json' },
     ];
 
+    /**
+     * Decide whether opening the panel should start a full Host check.
+     * With scheduled checks enabled the Host timer already owns freshness, so
+     * opening or reopening the panel must stay read-only. With scheduling off,
+     * the panel remains the documented checked-on-open path after 5 minutes.
+     */
+    function shouldCheckOnOpen(report, now = Date.now()) {
+      if (!report) return true;
+      if (report.running) return false;
+      const settings = report.settings || {};
+      const schedule = report.runtime && report.runtime.schedule;
+      if (settings.autoCheck !== false && schedule && schedule.autoCheck) return false;
+      const finished = Number(report.finishedAt) || 0;
+      if (!finished) return true;
+      return (now - finished) / 60000 > STALE_REPORT_MINUTES;
+    }
+
     function UpdaterPage() {
       const state = useStore();
       const started = React.useRef(false);
@@ -3278,10 +3300,7 @@ window.__ModuleLoader__.load({
         commit({ syncCode: null, codeCopied: false, showImport: false, codeInput: '', page: 1 });
         requestAnimationFrame(probeScheme);
         void readStatus().then((report) => {
-          const finished = Number(report && report.finishedAt) || 0;
-          const ageMinutes = (Date.now() - finished) / 60000;
-          const justUpdated = ((report && report.plugins) || []).some((row) => text(row.status) === 'updated');
-          if (!report || finished === 0 || ageMinutes > STALE_REPORT_MINUTES || justUpdated) void runCheck();
+          if (shouldCheckOnOpen(report)) void runCheck();
         });
         void refreshAccount();
         return () => {
@@ -3389,14 +3408,21 @@ window.__ModuleLoader__.load({
         const rawStatus = shownStatus(row);
         const repaired = repairSuccess(name);
         const blocked = text(row.note) === 'incompatible-host';
-        const status = repaired ? 'repaired' : blocked ? 'blocked' : rawStatus;
         const failed = Number(row.runtime && row.runtime.failed) || 0;
         const total = Number(row.runtime && row.runtime.total) || 0;
         const from = text(row.from);
         const to = text(row.to);
         const hasNewer = Boolean(to) && to !== from && to !== '—';
-        const note = repaired ? '扩展已重新挂载' : text(row.note);
-        const versionIgnored = text(row.note) === 'version-ignored';
+        const rawNote = text(row.note);
+        const note = repaired ? '扩展已重新挂载' : rawNote;
+        const versionIgnored = rawNote === 'version-ignored';
+        const failedRow = rawStatus === 'failed' || failed > 0;
+        const unverified = !repaired && !blocked && !failedRow
+          && (['skipped', 'unknown'].includes(rawStatus) || UNVERIFIED_NOTES.has(rawNote));
+        const checkKey = `${name}@${from || 'unknown'}`;
+        const ignoredChecks = Array.isArray(settings.ignoredChecks) ? settings.ignoredChecks : [];
+        const checkIgnored = unverified && ignoredChecks.includes(checkKey);
+        const status = repaired ? 'repaired' : blocked ? 'blocked' : checkIgnored ? 'ignored' : rawStatus;
         const canUpgrade =
           hasNewer &&
           supportsApi('updateBundle') &&
@@ -3413,7 +3439,7 @@ window.__ModuleLoader__.load({
         const blockedDetail = blocked
           ? `需要 DSH ${text(row.requiresHost) || '更高版本'}，当前 ${text(row.hostVersion) || '版本较旧'}`
           : '';
-        const displayNote = blockedDetail || noteText(note);
+        const displayNote = blockedDetail || (checkIgnored ? noteText('unverified-ignored') : noteText(note));
         const needsAgent = canUpgrade || missing.length > 0 || failed > 0 || rawStatus === 'failed' || blocked || text(row.note) === 'alias-manual';
         const filter = (rawStatus === 'failed' || failed > 0) && !repaired
           ? 'problem'
@@ -3421,12 +3447,14 @@ window.__ModuleLoader__.load({
             ? 'blocked'
             : versionIgnored
             ? 'ignored'
-            : !repaired && (['skipped', 'unknown'].includes(rawStatus) || UNVERIFIED_NOTES.has(text(row.note)))
+            : checkIgnored
+            ? 'ignored'
+            : unverified
             ? 'unknown'
             : canUpgrade
               ? 'upgrade'
               : 'current';
-        return { row, index, name, category: merged, rawStatus, status, repaired, failed, total, from, to, hasNewer, note, displayNote, canUpgrade, isSelf, selfUpdateable, links, deps, missing, optionalMissing, installable, origin, blocked, needsAgent, filter };
+        return { row, index, name, category: merged, rawStatus, status, repaired, failed, total, from, to, hasNewer, note, displayNote, canUpgrade, isSelf, selfUpdateable, links, deps, missing, optionalMissing, installable, origin, blocked, needsAgent, filter, unverified, checkIgnored, checkKey };
       });
       const counts = { all: viewAll.length, upgrade: 0, problem: 0, blocked: 0, unknown: 0, ignored: 0, current: 0 };
       for (const item of viewAll) counts[item.filter] += 1;
@@ -3792,7 +3820,7 @@ window.__ModuleLoader__.load({
       };
 
       const renderRow = (item) => {
-        const { row, name, origin, category, status, rawStatus, failed, total, from, to, hasNewer, displayNote, canUpgrade, isSelf, selfUpdateable, links, missing, optionalMissing, installable, blocked, needsAgent } = item;
+        const { row, name, origin, category, status, rawStatus, failed, total, from, to, hasNewer, displayNote, canUpgrade, isSelf, selfUpdateable, links, missing, optionalMissing, installable, blocked, needsAgent, unverified, checkIgnored, checkKey } = item;
         const open = openRows.has(name);
         const busy = (action) => state.actionBusy === `${name}:${action}`;
         const repairing = busy('repair');
@@ -3827,7 +3855,7 @@ window.__ModuleLoader__.load({
           : baseRowHint || restoreHint;
         const rollbackView = rollbackPanel && rollbackPanel.name === name ? rollbackPanel : null;
         const rollbackRunning = busy('rollback');
-        const tone = status === 'failed' ? 'bad' : status === 'current' || status === 'repaired' || status === 'updated' ? 'good' : status === 'skipped' || status === 'unknown' || status === 'blocked' ? 'dim' : 'accent';
+        const tone = status === 'failed' ? 'bad' : status === 'current' || status === 'repaired' || status === 'updated' ? 'good' : status === 'skipped' || status === 'unknown' || status === 'ignored' || status === 'blocked' ? 'dim' : 'accent';
         const repo = text(links.repository);
         const source = text(links.source);
         const sourceText = text(links.sourceText);
@@ -3859,6 +3887,20 @@ window.__ModuleLoader__.load({
             if (outcome && outcome.ok) flash(`已恢复 ${name} 的 ${held}，可以重新选择是否升级`, 'ok');
             else if (outcome && outcome.error) flash(outcome.error, 'bad');
           } }, busy('restore-version') ? '正在恢复…' : `恢复 ${held}`));
+        }
+        if (unverified && !checkIgnored && canActOnSelf) {
+          actionNodes.push(h('button', { key: 'ignore-unverified', type: 'button', className: 'dsu-act', disabled: anyBusy, title: `忽略 ${checkKey} 的未核对提示；可在「已忽略」中恢复`, onClick: async () => {
+            const outcome = await runAction(name, 'ignore-unverified', { version: from });
+            if (outcome && outcome.ok) flash(`已忽略 ${checkKey} 的未核对提示，可在「已忽略」中恢复`, 'ok');
+            else if (outcome && outcome.error) flash(outcome.error, 'bad');
+          } }, busy('ignore-unverified') ? '正在忽略…' : '忽略未核对'));
+        }
+        if (checkIgnored && canActOnSelf) {
+          actionNodes.push(h('button', { key: 'restore-unverified', type: 'button', className: 'dsu-act accent', disabled: anyBusy, title: `恢复显示 ${checkKey} 的未核对提示`, onClick: async () => {
+            const outcome = await runAction(name, 'restore-unverified', { version: from });
+            if (outcome && outcome.ok) flash(`已恢复显示 ${checkKey} 的未核对提示`, 'ok');
+            else if (outcome && outcome.error) flash(outcome.error, 'bad');
+          } }, busy('restore-unverified') ? '正在恢复…' : '恢复核对'));
         }
         if (checkpointCapable) {
           actionNodes.push(h('button', {
@@ -4071,7 +4113,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsu-vcur' }, from || '—'),
               canUpgrade ? h(React.Fragment, null, h('span', { className: 'dsu-arrow', 'aria-hidden': 'true' }, '→'), h('span', { className: 'dsu-vto' }, to)) : null),
             h('span', { className: `dsu-status tone-${tone}` },
-              h('span', { className: 'dsu-sline' }, h('span', { className: `dsu-dot ${tone === 'good' ? 'good' : tone === 'bad' ? 'bad' : tone === 'accent' ? 'accent' : tone === 'dim' ? 'dim' : 'dim'}` }), h('span', { className: 'dsu-txt' }, versionIgnored ? '已忽略' : statusText(status))),
+              h('span', { className: 'dsu-sline' }, h('span', { className: `dsu-dot ${tone === 'good' ? 'good' : tone === 'bad' ? 'bad' : tone === 'accent' ? 'accent' : tone === 'dim' ? 'dim' : 'dim'}` }), h('span', { className: 'dsu-txt' }, versionIgnored || checkIgnored ? statusText('ignored') : statusText(status))),
               rowHint ? h('span', { className: 'dsu-snote' }, rowHint) : null),
           ),
           detail,
@@ -4188,6 +4230,8 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots'],
+      /** Pure open-panel decision, exposed so the client regression test can pin it. */
+      shouldCheckOnOpen,
       apply(ctx) {
         // Localized text: the locale service when it answers, the built-in copy otherwise.
         ctx.effect(() => {

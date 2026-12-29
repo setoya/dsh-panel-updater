@@ -8,6 +8,13 @@ const profile = mkdtempSync(join(tmpdir(), 'dshu-v113-'));
 process.env.DSH_PROFILE_DIR = profile;
 const realFetch = globalThis.fetch;
 const bundleManifest = () => ({ dsh: { bundle: {} }, name: 'fixture', version: '1.0.0' });
+const npmArchiveLatest = new Map([
+  ['zeta-archive', '1.0.0'],
+  ['eta-archive', '1.2.0'],
+  ['theta-archive', '1.2.0'],
+  ['iota-archive', '1.2.0'],
+  ['lambda-archive', '1.2.0'],
+]);
 // Rollback validation reads full registry manifests. Keep the old fixture names
 // deterministic instead of resolving unrelated public packages with the same name.
 globalThis.fetch = async (url, options) => {
@@ -20,6 +27,20 @@ globalThis.fetch = async (url, options) => {
   if (String(url) === 'https://registry.npmjs.org/omicron') {
     return new Response(JSON.stringify({ name: 'omicron', versions: { '1.0.0': bundleManifest(), '1.1.0': bundleManifest(), '1.2.0': bundleManifest() } }), { status: 200, headers: { 'content-type': 'application/json' } });
   }
+  const archiveLatest = /^https:\/\/registry\.npmjs\.org\/([^/]+)\/latest$/.exec(String(url));
+  if (archiveLatest && npmArchiveLatest.has(archiveLatest[1])) {
+    const name = archiveLatest[1];
+    return new Response(JSON.stringify({ ...bundleManifest(), name, version: npmArchiveLatest.get(name) }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+  const archiveMeta = /^https:\/\/registry\.npmjs\.org\/([^/]+)$/.exec(String(url));
+  if (archiveMeta && npmArchiveLatest.has(archiveMeta[1])) {
+    const name = archiveMeta[1];
+    const latest = npmArchiveLatest.get(name);
+    const versions = {};
+    for (const version of ['1.0.0', '1.1.0', '1.2.0']) versions[version] = { ...bundleManifest(), name, version };
+    if (!versions[latest]) versions[latest] = { ...bundleManifest(), name, version: latest };
+    return new Response(JSON.stringify({ name, versions }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
   if (String(url) === 'https://registry.npmjs.org/dsh-panel-updater/1.1.3') {
     const manifest = { ...bundleManifest(), name: 'dsh-panel-updater', version: '1.1.3', repository: 'https://github.com/setoya/dsh-panel-updater' };
     return new Response(JSON.stringify(manifest), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -31,11 +52,12 @@ writeFileSync(
   JSON.stringify({ autoCheck: false, autoUpdate: false, checkOnStartup: false, intervalMinutes: 120, ignored: [], ignoredVersions: [] }),
 );
 
-const { apply } = await import(new URL('../lib/index.js', import.meta.url).href);
+const { apply, internals } = await import(new URL('../lib/index.js', import.meta.url).href);
 const routes = new Map();
 const calls = [];
 const state = new Map();
 const latestByName = new Map();
+let failInstallOnce = null;
 function syncPackage(item) {
   const dir = join(profile, 'node_modules', ...item.name.split('/'));
   mkdirSync(dir, { recursive: true });
@@ -43,6 +65,20 @@ function syncPackage(item) {
 }
 function seed(name, version, latest, aliasName = null) {
   const item = { name, version, latest, source: `npm:${aliasName ?? name}@${version}`, aliasName, availability: 'profile', enabled: true };
+  state.set(name, item);
+  syncPackage(item);
+}
+function seedArchive(name, version, latest) {
+  const leaf = name.includes('/') ? name.split('/').pop() : name;
+  const item = {
+    name,
+    version,
+    latest,
+    source: `https://registry.npmmirror.com/${name}/-/${leaf}-${version}.tgz`,
+    aliasName: null,
+    availability: 'profile',
+    enabled: true,
+  };
   state.set(name, item);
   syncPackage(item);
 }
@@ -56,12 +92,19 @@ const manager = {
   async listPlugins() { return []; },
   async listVersions(name) {
     const found = [...state.values()].find((item) => item.aliasName === name || item.name === name);
+    if (found && npmArchiveLatest.has(name) && String(found.source ?? '').startsWith('npm:')) {
+      const versions = ['1.0.0', '1.1.0', '1.2.0'].map((version) => ({ version, bundle: true, incompatible: false, prerelease: false }));
+      return { status: 'listed', versions };
+    }
     return { status: 'listed', versions: found ? [{ version: found.latest, bundle: true, incompatible: false, prerelease: false }] : [] };
   },
   async updateBundle(name, version) {
     calls.push(['updateBundle', name, version]);
     const bundle = state.get(name);
     if (!bundle) return { result: { application: 'failed', error: { code: 'missing' } } };
+    if (/^https:\/\//i.test(String(bundle.source ?? ''))) {
+      return { result: { application: 'failed', error: { code: 'not-updatable' } } };
+    }
     bundle.version = version;
     bundle.source = `npm:${bundle.aliasName ?? name}@${version}`;
     syncPackage(bundle);
@@ -76,6 +119,25 @@ const manager = {
   },
   async installBundle(spec) {
     calls.push(['installBundle', spec]);
+    if (failInstallOnce === spec) {
+      failInstallOnce = null;
+      return { application: 'failed', error: { code: 'fixture-install-failed' } };
+    }
+    if (/^https:\/\//i.test(spec)) {
+      const parsed = new URL(spec);
+      assert.equal(parsed.hostname, 'registry.npmmirror.com');
+      const parts = decodeURIComponent(parsed.pathname).split('/').filter(Boolean);
+      const dash = parts.indexOf('-');
+      assert.ok(dash > 0 && parts[dash + 1]?.endsWith('.tgz'), 'fake installBundle received unexpected archive');
+      const name = parts.slice(0, dash).join('/');
+      const leaf = name.includes('/') ? name.split('/').pop() : name;
+      const filename = parts[dash + 1];
+      const version = filename.slice(leaf.length + 1, -'.tgz'.length);
+      const item = { name, version, latest: latestByName.get(name) ?? version, source: spec, aliasName: null, availability: 'profile', enabled: true };
+      state.set(name, item);
+      syncPackage(item);
+      return { application: 'applied' };
+    }
     const aliased = /^([^@]+)@npm:(.+)@([^@]+)$/.exec(spec);
     const plain = /^([^@]+)@([^@]+)$/.exec(spec);
     assert.ok(aliased || plain, `fake installBundle received unexpected spec: ${spec}`);
@@ -798,7 +860,175 @@ try {
   assert.equal(row(finished, 'phi').restorePoints.some((point) => point.status === 'restored'), false);
   assert.equal(state.get('sigma').version, '1.0.0', 'previously blocked version is not installed by a later batch');
 
-  console.log('PASS backend 25 scenarios: compatibility, holds, alias, history guards, verified restore points, failed-update recovery, manual restore, physical fallback, verified batch recovery, cooperative cancel, cancellation semantics, damaged-install recovery, declaration drift, history backup, protected oldest restore point, serialized check/source retries, live-task route guards, malformed source lists, incompatible refusals, bucket counts, restore history retention, interrupted staging cleanup and batch incompatible skips');
+  // 26. Registry mirror tarballs are recognised only for exact, trusted npm
+  // package paths. Sensitive URL parameters are stripped before persistence.
+  const archiveBundle = {
+    name: '@scope/pkg',
+    source: 'https://registry.npmjs.org/@scope%2Fpkg/-/pkg-1.2.3.tgz?token=private',
+  };
+  assert.deepEqual(internals.npmArchiveSource(archiveBundle), {
+    name: '@scope/pkg',
+    url: 'https://registry.npmjs.org/@scope%2Fpkg/-/pkg-1.2.3.tgz',
+  });
+  assert.equal(internals.replacementInstallSpec(archiveBundle, '2.0.0'), '@scope/pkg@2.0.0');
+  assert.deepEqual(internals.rollbackSourceInfo(archiveBundle), { kind: 'registry', lookupName: '@scope/pkg' });
+  assert.equal(internals.npmArchiveSource({ name: 'pkg', source: 'https://registry.npmmirror.com/pkg/-/pkg-1.0.0.tgz' })?.name, 'pkg');
+  for (const bad of [
+    'http://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz',
+    'https://user:pass@registry.npmjs.org/pkg/-/pkg-1.0.0.tgz',
+    'https://evil.example/pkg/-/pkg-1.0.0.tgz',
+    'https://registry.npmjs.org/other/-/pkg-1.0.0.tgz',
+    'https://registry.npmjs.org/pkg/-/other-1.0.0.tgz',
+    'https://registry.npmjs.org/pkg/-/nested/pkg-1.0.0.tgz',
+    'https://registry.npmjs.org/pkg/-/pkg-1.0.0.tar.gz',
+    'https://registry.npmjs.org/pkg/-/%E0%A4%A.tgz',
+  ]) {
+    assert.equal(internals.npmArchiveSource({ name: 'pkg', source: bad }), null, `reject ${bad}`);
+  }
+
+  // 27. A current mirror-tarball install is checked against npm without the
+  // host manager's listVersions refusal; manual and batch replacement use a
+  // guarded remove/install, not the unsupported updateBundle call.
+  res = await call('/api/dsh-updater/settings', { autoUpdate: false });
+  assert.equal(res.status, 200);
+  seedArchive('zeta-archive', '1.0.0', '1.0.0');
+  res = await call('/api/dsh-updater/check', {});
+  let archiveRow = row(res.body.report, 'zeta-archive');
+  assert.equal(archiveRow.category, 'registry');
+  assert.equal(archiveRow.status, 'current');
+  assert.equal(archiveRow.note, null);
+  assert.equal(archiveRow.links.local, false);
+  let mark = calls.length;
+  out = await action('zeta-archive', 'upgrade');
+  assert.equal(out.action.ok, true, JSON.stringify(out.action));
+  assert.equal(out.action.status, 'current');
+  assert.equal(calls.slice(mark).some(([kind, name]) => kind === 'removeBundle' && name === 'zeta-archive'), false);
+
+  seedArchive('eta-archive', '1.0.0', '1.2.0');
+  res = await call('/api/dsh-updater/check', {});
+  archiveRow = row(res.body.report, 'eta-archive');
+  assert.equal(archiveRow.to, '1.2.0');
+  assert.equal(archiveRow.note, 'auto-update-off');
+  mark = calls.length;
+  out = await action('eta-archive', 'upgrade');
+  assert.equal(out.action.ok, true, JSON.stringify(out.action));
+  assert.equal(out.action.status, 'updated');
+  assert.equal(state.get('eta-archive').version, '1.2.0');
+  const upgradeCalls = calls.slice(mark);
+  assert.equal(upgradeCalls.some(([kind, name]) => kind === 'updateBundle' && name === 'eta-archive'), false);
+  assert.equal(upgradeCalls.filter(([kind, name]) => kind === 'removeBundle' && name === 'eta-archive').length, 1);
+  assert.equal(upgradeCalls.filter(([kind, spec]) => kind === 'installBundle' && spec === 'eta-archive@1.2.0').length, 1);
+  assert.equal(JSON.parse(readFileSync(historyFile, 'utf8')).some((entry) => entry.name === 'eta-archive' && entry.from === '1.0.0' && entry.to === '1.2.0' && entry.kind === 'registry'), true);
+
+  // The replacement leaves a regular npm install behind, so the normal
+  // arbitrary-version rollback path can move it again.
+  mark = calls.length;
+  out = await action('eta-archive', 'rollback', { version: '1.0.0' });
+  assert.equal(out.action.ok, true, JSON.stringify(out.action));
+  assert.equal(state.get('eta-archive').version, '1.0.0');
+  const rollbackCalls = calls.slice(mark);
+  assert.equal(rollbackCalls.some(([kind, spec]) => kind === 'installBundle' && spec === 'eta-archive@1.0.0'), true);
+
+  // 28. If installing the replacement fails, the original mirror URL is put
+  // back instead of leaving the plugin removed or converting its source.
+  seedArchive('theta-archive', '1.0.0', '1.2.0');
+  res = await call('/api/dsh-updater/check', {});
+  assert.equal(row(res.body.report, 'theta-archive').to, '1.2.0');
+  mark = calls.length;
+  failInstallOnce = 'theta-archive@1.2.0';
+  out = await action('theta-archive', 'upgrade');
+  assert.equal(out.action.ok, false);
+  assert.equal(out.action.status, 'failed-restored', JSON.stringify(out.action));
+  assert.equal(state.get('theta-archive').version, '1.0.0');
+  assert.equal(state.get('theta-archive').source, 'https://registry.npmmirror.com/theta-archive/-/theta-archive-1.0.0.tgz');
+  const failedArchiveCalls = calls.slice(mark);
+  assert.equal(failedArchiveCalls.some(([kind, spec]) => kind === 'installBundle' && spec === 'https://registry.npmmirror.com/theta-archive/-/theta-archive-1.0.0.tgz'), true);
+  assert.equal(row(out.report, 'theta-archive').version ?? row(out.report, 'theta-archive').from, '1.0.0');
+  assert.equal(row(out.report, 'theta-archive').note, 'update-failed-restored');
+
+  // 29. Batch upgrade takes the same archive replacement branch.
+  seedArchive('iota-archive', '1.0.0', '1.2.0');
+  res = await call('/api/dsh-updater/check', {});
+  assert.equal(row(res.body.report, 'iota-archive').to, '1.2.0');
+  mark = calls.length;
+  started = await call('/api/dsh-updater/upgrade-all', {});
+  assert.equal(started.status, 202);
+  finished = null;
+  for (let tries = 0; tries < 400; tries += 1) {
+    const status = await call('/api/dsh-updater/status');
+    if (status.body.report.upgradeAll?.finishedAt) {
+      finished = status.body.report;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.ok(finished, 'archive batch settles');
+  assert.equal(finished.upgradeAll.items.find((item) => item.name === 'iota-archive')?.status, 'updated');
+  assert.equal(state.get('iota-archive').version, '1.2.0');
+  const batchCalls = calls.slice(mark);
+  assert.equal(batchCalls.some(([kind, name]) => kind === 'updateBundle' && name === 'iota-archive'), false);
+  assert.equal(batchCalls.some(([kind, spec]) => kind === 'installBundle' && spec === 'iota-archive@1.2.0'), true);
+
+  // 30. Background auto-update uses the replacement path as well.
+  state.clear();
+  seedArchive('lambda-archive', '1.0.0', '1.2.0');
+  res = await call('/api/dsh-updater/settings', { autoUpdate: true });
+  assert.equal(res.status, 200);
+  mark = calls.length;
+  res = await call('/api/dsh-updater/check', {});
+  assert.equal(res.status, 200);
+  assert.equal(state.get('lambda-archive').version, '1.2.0');
+  assert.equal(row(res.body.report, 'lambda-archive').status, 'updated');
+  const autoCalls = calls.slice(mark);
+  assert.equal(autoCalls.some(([kind, name]) => kind === 'updateBundle' && name === 'lambda-archive'), false);
+  assert.equal(autoCalls.some(([kind, spec]) => kind === 'installBundle' && spec === 'lambda-archive@1.2.0'), true);
+
+  // 31. An unverifiable local install can be silenced and restored without
+  // losing its raw reason. Only current, unfailed unknown rows may be ignored.
+  state.clear();
+  const privateName = 'private-local';
+  const privateItem = {
+    name: privateName,
+    version: '1.0.0',
+    latest: '1.0.0',
+    source: 'file:C:/private/private-local',
+    aliasName: null,
+    availability: 'profile',
+    enabled: true,
+  };
+  state.set(privateName, privateItem);
+  syncPackage(privateItem);
+  res = await call('/api/dsh-updater/check', {});
+  assert.equal(res.status, 200);
+  let unknownRow = row(res.body.report, privateName);
+  assert.equal(unknownRow.note, 'not-updatable');
+  assert.equal(unknownRow.status, 'current');
+  assert.deepEqual(res.body.report.settings.ignoredChecks ?? [], []);
+
+  out = await action(privateName, 'ignore-unverified', { version: '9.9.9' });
+  assert.equal(out.action.ok, false, 'a different installed version cannot be silenced');
+  out = await action('lambda-archive', 'ignore-unverified', { version: '1.2.0' });
+  assert.equal(out.action.ok, false, 'a successfully checked version cannot be silenced');
+  out = await action(privateName, 'ignore-unverified', { version: '1.0.0' });
+  assert.equal(out.action.ok, true, JSON.stringify(out.action));
+  assert.deepEqual(out.report.settings.ignoredChecks, [`${privateName}@1.0.0`]);
+  assert.equal(row(out.report, privateName).note, 'not-updatable', 'the underlying reason must stay available');
+  assert.equal(row(out.report, privateName).status, 'current', 'silencing must not pretend the row was upgraded or checked');
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(profile, 'dsh-updater.settings.json'), 'utf8')).ignoredChecks,
+    [`${privateName}@1.0.0`],
+  );
+  res = await call('/api/dsh-updater/check', {});
+  unknownRow = row(res.body.report, privateName);
+  assert.equal(unknownRow.note, 'not-updatable');
+  assert.deepEqual(res.body.report.settings.ignoredChecks, [`${privateName}@1.0.0`], 'the choice survives a new scan');
+
+  out = await action(privateName, 'restore-unverified', { version: '1.0.0' });
+  assert.equal(out.action.ok, true, JSON.stringify(out.action));
+  assert.deepEqual(out.report.settings.ignoredChecks, []);
+  assert.equal(row(out.report, privateName).note, 'not-updatable');
+
+  console.log('PASS backend 31 scenarios: compatibility, holds, alias, history guards, verified restore points, failed-update recovery, manual restore, physical fallback, verified batch recovery, cooperative cancel, cancellation semantics, damaged-install recovery, declaration drift, history backup, protected oldest restore point, serialized check/source retries, live-task route guards, malformed source lists, incompatible refusals, bucket counts, restore history retention, interrupted staging cleanup, batch incompatible skips, npm archive URL validation/current checking, guarded replacement and rollback, original-URL rollback on failure, archive batch upgrade and background auto-update, unverified-state ignore and restore');
 } finally {
   globalThis.fetch = realFetch;
   rmSync(profile, { recursive: true, force: true });

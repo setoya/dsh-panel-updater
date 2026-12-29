@@ -335,6 +335,15 @@ const DELTA_BLOCKED = plugin('delta', {
   requiresHost: '>=9.0.0',
   hostVersion: '1.2.2',
 });
+const LOCAL_UNKNOWN = plugin('private-local', {
+  version: '1.0.0',
+  from: '1.0.0',
+  status: 'current',
+  category: 'local',
+  source: 'file:C:/private/private-local',
+  note: 'not-updatable',
+  links: { localPath: 'C:/private/private-local' },
+});
 
 function makeReport(overrides = {}) {
   return {
@@ -347,7 +356,7 @@ function makeReport(overrides = {}) {
     plugins: [ALPHA, BETA],
     errors: [],
     ignored: 0,
-    settings: { autoCheck: true, intervalMinutes: 120, checkOnStartup: true, autoUpdate: true },
+    settings: { autoCheck: true, intervalMinutes: 120, checkOnStartup: true, autoUpdate: true, ignoredChecks: [] },
     sources: [],
     sync: null,
     accountSync: null,
@@ -397,6 +406,7 @@ function createFetchController() {
     statusCalls: 0,
     checkCalls: 0,
     applyCalls: 0,
+    actionCalls: [],
     unexpected: [],
   };
   const statusResponse = () => {
@@ -431,6 +441,26 @@ function createFetchController() {
       if (!state.applyMode || !state.applyReport) throw new Error('apply called without a scripted mode');
       state.currentReport = state.applyReport;
       return jsonResponse(state.applyMode === 'accept' ? 202 : 200, { ok: true, report: state.applyReport });
+    }
+    if (method === 'POST' && target === 'api/dsh-updater/action') {
+      const body = JSON.parse(String(init.body ?? '{}'));
+      state.actionCalls.push(body);
+      const previous = Array.isArray(state.currentReport.settings?.ignoredChecks)
+        ? state.currentReport.settings.ignoredChecks
+        : [];
+      const key = `${body.name}@${body.version}`;
+      const ignoredChecks = body.action === 'ignore-unverified'
+        ? [...new Set([...previous, key])]
+        : body.action === 'restore-unverified'
+          ? previous.filter((entry) => entry !== key)
+          : previous;
+      const settings = { ...(state.currentReport.settings ?? {}), ignoredChecks };
+      state.currentReport = { ...state.currentReport, settings };
+      return jsonResponse(200, {
+        ok: true,
+        action: { ok: true, status: body.action === 'ignore-unverified' ? 'ignored' : 'restored', version: body.version },
+        report: state.currentReport,
+      });
     }
     state.unexpected.push(`${method} ${target}`);
     throw new Error(`unexpected fetch: ${method} ${target}`);
@@ -518,7 +548,7 @@ async function main() {
     fetchStub,
     (fn, ms) => {
       const id = { fn, ms, cleared: false };
-      if (ms === 8000) pollTimer = id;
+      if (ms === 30000) pollTimer = id;
       return id;
     },
     (id) => {
@@ -536,6 +566,33 @@ async function main() {
     return React;
   });
   assert.equal(typeof plugin.apply, 'function');
+  assert.equal(typeof plugin.shouldCheckOnOpen, 'function');
+  const scheduled = {
+    autoCheck: true,
+    schedule: { autoCheck: true, nextCheckAt: NOW + 7_200_000 },
+  };
+  const scheduledRuntime = { capabilities: { pluginManager: { methods: {} } }, schedule: scheduled.schedule };
+  assert.equal(plugin.shouldCheckOnOpen(makeReport({
+    finishedAt: NOW - 3_600_000,
+    runtime: scheduledRuntime,
+  }), NOW), false, 'a live Host schedule must own freshness instead of a panel-open check');
+  assert.equal(plugin.shouldCheckOnOpen(makeReport({
+    finishedAt: NOW,
+    plugins: [{ ...ALPHA, status: 'updated' }],
+    runtime: scheduledRuntime,
+  }), NOW), false, 'a fresh background result with an updated row must not recheck on open');
+  assert.equal(plugin.shouldCheckOnOpen(makeReport({
+    finishedAt: NOW - 4 * 60_000,
+  }), NOW), false, 'a fresh report stays read-only when no schedule is active');
+  assert.equal(plugin.shouldCheckOnOpen(makeReport({
+    settings: { autoCheck: false, intervalMinutes: 120, checkOnStartup: true, autoUpdate: true },
+    finishedAt: NOW - 6 * 60_000,
+  }), NOW), true, 'with scheduled checks off, a report older than five minutes checks on open');
+  assert.equal(plugin.shouldCheckOnOpen(makeReport({
+    running: true,
+    runtime: scheduledRuntime,
+  }), NOW), false, 'an already-running check is never duplicated');
+  assert.equal(plugin.shouldCheckOnOpen(null, NOW), true, 'a missing initial report still asks for one check');
   plugin.apply(ctx);
   assert.ok(UpdaterPage, 'main slot was not registered');
   assert.ok(pollTimer, 'status poll was not registered');
@@ -675,6 +732,40 @@ async function main() {
   await sleep(30);
   assert.ok(footerText().includes('共 4 个插件'), 'older status response must not overwrite the newer check report');
   assert.ok(findButton('需升级 DSH'), 'blocked chip must survive the stale response');
+  assert.equal(state.unexpected.length, 0, `unexpected requests: ${state.unexpected.join(', ')}`);
+
+  // --------------------------- unverified ignore hides its chip and is reversible
+  const unknownReport = makeReport({ plugins: [ALPHA, LOCAL_UNKNOWN], accountSync: null });
+  state.checkReport = unknownReport;
+  clickButton('立即检查');
+  await waitFor('unknown chip appears', () => {
+    const chip = findButton('未核对');
+    return Boolean(chip) && textOf(chip).endsWith('1');
+  });
+  clickButton('private-local');
+  await waitFor('unverified ignore action visible', () => Boolean(findButton('忽略未核对')));
+  await clickButton('忽略未核对');
+  await waitFor('unknown chip disappears after ignore', () => !findButton('未核对'));
+  const ignoredChip = findButton('已忽略');
+  assert.ok(ignoredChip, 'ignored chip should appear after ignoring an unverified row');
+  assert.ok(textOf(ignoredChip).endsWith('1'), `ignored count should be 1, chip: ${textOf(ignoredChip)}`);
+  const unknownItem = findHost((node) => node.props && node.props['data-name'] === 'private-local');
+  assert.ok(unknownItem, 'the row must remain visible and recoverable');
+  assert.ok(textOf(unknownItem).includes('已忽略'), 'row status should read ignored');
+  assert.ok(textOf(unknownItem).includes('已忽略未核对提示'), 'row hint should explain the silenced state');
+  assert.ok(findButton('恢复核对'), 'restore action should be offered');
+  assert.deepEqual(state.actionCalls.at(-1), { name: 'private-local', action: 'ignore-unverified', version: '1.0.0' });
+  assert.deepEqual(state.currentReport.settings.ignoredChecks, ['private-local@1.0.0']);
+
+  await clickButton('恢复核对');
+  await waitFor('unknown chip returns after restore', () => {
+    const chip = findButton('未核对');
+    return Boolean(chip) && textOf(chip).endsWith('1');
+  });
+  assert.equal(findButton('已忽略'), null, 'ignored chip should disappear when its count reaches zero');
+  assert.ok(findButton('忽略未核对'), 'ignore action should return after restore');
+  assert.deepEqual(state.actionCalls.at(-1), { name: 'private-local', action: 'restore-unverified', version: '1.0.0' });
+  assert.deepEqual(state.currentReport.settings.ignoredChecks, []);
   assert.equal(state.unexpected.length, 0, `unexpected requests: ${state.unexpected.join(', ')}`);
 
   // ------------------------------------------- locale revision and switching
