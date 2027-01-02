@@ -13,14 +13,15 @@
 
 ## 本地开发
 
-要求 Node.js 20+；插件运行在 DSH 桌面端或 Web 端。仓库不需要编译或打包前端，`client.js` 是随包分发的浏览器模块，`lib/index.js` 是宿主编排入口。不要为了单个改动引入运行时依赖，除非确有必要并在 PR 中说明。
+要求 Node.js 20+；插件运行在 DSH 桌面端或 Web 端。宿主侧入口是 `lib/index.js`（组合根），业务在 `lib/*.js` 领域模块；浏览器侧源码在 `src/client/*.js`，根目录 `client.js` 是 `tools/build-client.mjs` 生成的单文件产物，不能直接手改。不要为了单个改动引入运行时依赖；项目目前零第三方依赖，模块与状态归属见 [结构地图](./docs/ARCHITECTURE.md)。
 
 ```powershell
 git clone https://github.com/setoya/dsh-panel-updater.git
 Set-Location dsh-panel-updater
-node --check lib/index.js
-node --check client.js
-npm pack --dry-run
+node tools/build-client.mjs   # 修改 src/client 后生成 client.js
+npm run check                 # 架构、导出、路由、导入图与生成物新鲜度
+npm test                      # 后端、恢复点、安全、兼容、客户端与主题全套测试
+npm pack --dry-run            # 检查发布文件
 ```
 
 建议用**单独的测试 profile** 或备份后的环境验证，不要在唯一的生产 profile 上首次试验卸载、回滚或自更新。通过 `npm pack` 后把生成的包安装到测试环境；未发布的开发副本不要当作 registry 安装版来测试自动替换自身。
@@ -29,7 +30,7 @@ npm pack --dry-run
 
 ## 改动约定
 
-- **入口与职责**：宿主 API、设置持久化、更新与回滚事务在 `lib/index.js`；侧栏界面在 `client.js`；包元数据以 `package.json` 为准。
+- **入口与职责**：`lib/index.js` 只保留导出面；宿主 API、设置持久化、网络与更新/恢复事务按领域放在 `lib/*.js`（路由集中在 `routes.js`，并发/排队在 `activation.js`，恢复点在 `restore.js` 与独立的 `checkpoints.js`）。侧栏源码在 `src/client/*.js`，根 `client.js` 仅由构建脚本生成；包元数据以 `package.json` 为准。不要为了凑行数删除功能或绕过状态归属边界。
 - **认证不可绕过**：新增或修改 HTTP 路由必须继续通过宿主的 `ctx.connection.admit` 会话校验，不能退化为“只检查 127.0.0.1”。没有 `connection` 服务时拒绝请求，不新增未认证通道。
 - **安全边界不可放宽**：保持目录白名单、网络共享路径拒绝、同步码仅本机生成与导入、账号快照不上传、下载有界且校验来源。自更新只允许替换包管理器认定为 registry 的安装；不得覆盖本地目录、`link:` 或 Git 工作区，不得给自身写回滚历史、卸载自身或紧循环重试失败版本。
 - **操作必须可恢复**：涉及卸载、回滚、覆盖或自更新的流程要保留二次确认、失败恢复、实际落盘版本核对与明确错误；不要用“请求返回成功”冒充“宿主已加载”。

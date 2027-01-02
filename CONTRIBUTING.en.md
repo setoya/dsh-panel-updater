@@ -13,14 +13,15 @@ Thanks for helping improve `dsh-panel-updater`, a DeepSeek Harness (DSH) sidebar
 
 ## Development
 
-You need Node.js 20+ and the relevant DSH desktop or web build for runtime testing. There is no frontend build step: `lib/index.js` is the host entry, `client.js` is loaded by DSH, and `package.json` is the package source of truth. Avoid adding runtime dependencies for a small change; explain any new dependency in the PR.
+You need Node.js 20+ and the relevant DSH desktop or web build for runtime testing. The host entry is `lib/index.js` (a composition root), with domain logic in `lib/*.js`. Browser sources live in `src/client/*.js`; the root `client.js` is a generated single-file artifact assembled by `tools/build-client.mjs` and must not be edited by hand. Avoid adding runtime dependencies; the project currently has none. See the [architecture map](./docs/ARCHITECTURE.md) for module and state ownership.
 
 ```powershell
 git clone https://github.com/setoya/dsh-panel-updater.git
 Set-Location dsh-panel-updater
-node --check lib/index.js
-node --check client.js
-npm pack --dry-run
+node tools/build-client.mjs   # regenerate client.js after editing src/client
+npm run check                 # architecture, exports, routes, import graph and bundle freshness
+npm test                      # backend, restore points, security, compatibility, client and theme suites
+npm pack --dry-run            # inspect the publish file list
 ```
 
 Test installs, uninstalls, rollbacks and self-updates in a separate test profile or a backed-up environment, not a production profile you cannot restore. Build a tarball with `npm pack` for installation tests. A source checkout is not a registry install and must stay read-only with respect to self-update.
@@ -29,7 +30,7 @@ Screenshots should show real output or a clearly labelled read-only fixture with
 
 ## Engineering expectations
 
-- Keep host APIs, settings persistence, transactions and guards in `lib/index.js`; keep sidebar UI in `client.js`.
+- Keep `lib/index.js` as the public export surface. Put host APIs, settings, network and update/restore transactions in the appropriate `lib/*.js` domain module (routes in `routes.js`, concurrency/queues in `activation.js`, restore points in `restore.js` and the standalone `checkpoints.js`). Keep sidebar sources in `src/client/*.js`; regenerate root `client.js` with the build script instead of editing it. Do not delete features or skip ownership boundaries just to shorten a file.
 - Every new or changed HTTP route must keep DSH's `ctx.connection.admit` session check. Do not substitute a loopback-only check or add an unauthenticated fallback.
 - Preserve the directory allowlist, rejection of network-share paths, local-only sync transfer, bounded downloads and trusted-source rules.
 - Self-update is limited to package-manager-recognized registry installs. Never overwrite local directories, links or Git checkout files, write self rollback history, uninstall the updater through its own panel, or tightly retry the same failed release.

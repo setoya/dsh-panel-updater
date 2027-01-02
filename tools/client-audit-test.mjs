@@ -328,6 +328,7 @@ function plugin(name, overrides = {}) {
 const ALPHA = plugin('alpha', { version: '1.0.0' });
 const BETA = plugin('beta', { version: '2.0.0', from: '2.0.0' });
 const GAMMA = plugin('gamma', { version: '3.0.0' });
+const EPSILON = plugin('epsilon', { version: '5.0.0', from: '5.0.0' });
 const DELTA_BLOCKED = plugin('delta', {
   version: '4.0.0',
   status: 'skipped',
@@ -379,11 +380,11 @@ const previewPayload = {
   ok: true,
   source: 'account',
   items: [
-    { name: 'alpha', version: '1.0.0', compatible: true, installed: false, local: false, portable: true, spec: 'alpha@1.0.0', displaySpec: 'alpha@1.0.0' },
-    { name: 'beta', version: '2.0.0', compatible: true, installed: false, local: false, portable: true, spec: 'beta@2.0.0', displaySpec: 'beta@2.0.0' },
-    { name: 'gamma', version: '3.0.0', compatible: true, installed: true, local: false, portable: true, spec: 'gamma@3.0.0', displaySpec: 'gamma@3.0.0' },
-    { name: 'epsilon', version: '5.0.0', compatible: true, installed: false, local: true, portable: true, spec: 'epsilon@5.0.0', displaySpec: 'epsilon@5.0.0' },
-    { name: 'zeta', version: '6.0.0', compatible: false, installed: false, local: false, portable: true, spec: 'zeta@6.0.0', displaySpec: 'zeta@6.0.0' },
+    { name: 'alpha', version: '1.0.0', compatible: true, installed: false, local: false, portable: true, installSpec: 'alpha@1.0.0', spec: 'alpha@1.0.0', displaySpec: 'alpha@1.0.0' },
+    { name: 'beta', version: '2.0.0', compatible: true, installed: false, local: false, portable: true, installSpec: 'beta@2.0.0', spec: 'beta@2.0.0', displaySpec: 'beta@2.0.0' },
+    { name: 'gamma', version: '3.0.0', compatible: true, installed: true, local: false, portable: true, installSpec: 'gamma@3.0.0', spec: 'gamma@3.0.0', displaySpec: 'gamma@3.0.0' },
+    { name: 'epsilon', version: '5.0.0', compatible: true, installed: false, local: true, portable: true, installSpec: 'epsilon@5.0.0', spec: 'epsilon@5.0.0', displaySpec: 'epsilon@5.0.0' },
+    { name: 'zeta', version: '6.0.0', compatible: false, installed: false, local: false, portable: true, installSpec: 'zeta@6.0.0', spec: 'zeta@6.0.0', displaySpec: 'zeta@6.0.0' },
   ],
 };
 
@@ -592,7 +593,7 @@ async function main() {
     running: true,
     runtime: scheduledRuntime,
   }), NOW), false, 'an already-running check is never duplicated');
-  assert.equal(plugin.shouldCheckOnOpen(null, NOW), true, 'a missing initial report still asks for one check');
+  assert.equal(plugin.shouldCheckOnOpen(null, NOW), false, 'a failed or missing initial GET must not trigger a POST check');
   plugin.apply(ctx);
   assert.ok(UpdaterPage, 'main slot was not registered');
   assert.ok(pollTimer, 'status poll was not registered');
@@ -611,24 +612,25 @@ async function main() {
   await waitFor('account button visible', () => Boolean(findButton('从账号同步')));
   clickButton('从账号同步');
   await waitFor('account picker visible', () => Boolean(findClass('dsu-picker')));
-  assert.ok(findButton('安装所选 (2)'), 'picker should preselect two installable items');
-  assert.ok(textOf(findClass('dsu-picker')).includes('已选 2 / 2 个可安装'));
+  assert.ok(findButton('安装所选 (3)'), 'picker should preselect all portable items, including local ones');
+  assert.ok(textOf(findClass('dsu-picker')).includes('已选 3 / 3 个可安装'));
 
   // ------------------------- 202 accepted: no early success, running state
   const runningReport = makeReport({
     plugins: [ALPHA, BETA],
-    accountSync: { running: true, startedAt: Date.now(), finishedAt: null, total: 2, items: [], error: null },
+    accountSync: { running: true, startedAt: Date.now(), finishedAt: null, total: 3, items: [], error: null },
   });
   const finalReport = makeReport({
-    plugins: [ALPHA, BETA, GAMMA],
+    plugins: [ALPHA, BETA, EPSILON],
     accountSync: {
       running: false,
       startedAt: Date.now() - 1200,
       finishedAt: Date.now(),
-      total: 2,
+      total: 3,
       items: [
         { name: 'alpha', status: 'installed' },
         { name: 'beta', status: 'installed' },
+        { name: 'epsilon', status: 'installed' },
       ],
       error: null,
     },
@@ -636,7 +638,7 @@ async function main() {
   state.applyMode = 'accept';
   state.applyReport = runningReport;
   state.statusScript = [{ report: runningReport }, { report: finalReport }];
-  const applyPromise = clickButton('安装所选 (2)');
+  const applyPromise = clickButton('安装所选 (3)');
   assert.ok(applyPromise && typeof applyPromise.then === 'function', 'apply handler should return a promise');
   await waitFor('picker closes after accepted 202', () => !findClass('dsu-picker'));
   await sleep(20);
@@ -654,7 +656,7 @@ async function main() {
   const successToast = toast();
   assert.ok(successToast, 'final apply summary toast should appear');
   const successText = textOf(successToast);
-  assert.ok(successText.includes('同步完成：实际安装 2 个'), `unexpected summary: ${successText}`);
+  assert.ok(successText.includes('同步完成：实际安装 3 个'), `unexpected summary: ${successText}`);
   assert.ok(!String(successToast.props.className).includes(' bad'));
   assert.ok(!String(successToast.props.className).includes(' info'));
   assert.equal(findClass('dsu-picker'), null, 'selection should be cleared after completion');
@@ -669,20 +671,20 @@ async function main() {
   // --------------------------- HTTP 200 already running: keep selection, info
   clickButton('从账号同步');
   await waitFor('picker reopens', () => Boolean(findClass('dsu-picker')));
-  assert.ok(findButton('安装所选 (2)'));
+  assert.ok(findButton('安装所选 (3)'));
   const rejectedReport = makeReport({
     plugins: [ALPHA, BETA],
     accountSync: { running: true, startedAt: Date.now(), finishedAt: null, total: 0, items: [], error: null },
   });
   state.applyMode = 'reject';
   state.applyReport = rejectedReport;
-  const startedRejected = clickButton('安装所选 (2)');
+  const startedRejected = clickButton('安装所选 (3)');
   await startedRejected;
   await sleep(20);
   const rejectMessage = '已有同步任务正在运行，本次未提交；完成后会自动刷新，请稍后重试。';
   const picker = findClass('dsu-picker');
   assert.ok(picker, 'picker must stay open when the host did not accept the request');
-  assert.ok(textOf(picker).includes('已选 2 / 2 个可安装'), 'selection must be preserved');
+  assert.ok(textOf(picker).includes('已选 3 / 3 个可安装'), 'selection must be preserved');
   const infoToast = toast();
   assert.ok(infoToast, 'pending/info toast should appear');
   assert.ok(String(infoToast.props.className).split(/\s+/).includes('info'), `expected info toast, got: ${infoToast.props.className}`);

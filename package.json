@@ -1,11 +1,18 @@
 {
   "name": "dsh-panel-updater",
-  "version": "1.2.5",
-  "description": "Trustworthy sidebar updater for DeepSeek Harness: inspect and update plugins (including supported npm registry archives) and the npm-installed updater itself, keep checksummed local restore points with automatic recovery on failed updates, roll back eligible npm installs, hold one offered version, repair dependencies or extensions, uninstall safely, manage plugin sources, and move your setup with masked sync codes.",
+  "version": "1.2.6",
+  "description": "Trustworthy sidebar updater for DeepSeek Harness: inspect and update plugins (including supported npm registry archives) and the npm-installed updater itself, keep checksummed local restore points with automatic recovery on failed updates, roll back eligible npm installs, hold one offered version, enable or disable plugins per row, restart desktop DSH when a change requires it, repair dependencies or extensions, uninstall safely, manage plugin sources, and move your setup with masked sync codes.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "icon": "./icon.svg",
   "main": "lib/index.js",
+  "scripts": {
+    "build:client": "node tools/build-client.mjs",
+    "check:client": "node --check client.js && node tools/build-client.mjs --check && node tools/theme-check.mjs client.js",
+    "test:client": "node tools/client-audit-test.mjs && node tools/client-regression-test.mjs && node tools/client-result-integrity-test.mjs",
+    "check": "node tools/architecture-check.mjs && node tools/build-client.mjs --check",
+    "test": "node tools/run-tests.mjs"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/setoya/dsh-panel-updater.git"

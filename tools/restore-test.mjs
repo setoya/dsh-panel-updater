@@ -33,7 +33,8 @@ const latestByName = new Map();
 function syncPackage(item) {
   const dir = join(profile, 'node_modules', ...item.name.split('/'));
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: item.name, version: item.version, dsh: { bundle: {} } }));
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: item.name, version: item.version, main: 'index.js', dsh: { bundle: {} } }));
+  writeFileSync(join(dir, 'index.js'), `export const version = ${JSON.stringify(item.version)};\n`);
 }
 function seed(name, version, latest, aliasName = null) {
   const item = { name, version, latest, source: `npm:${aliasName ?? name}@${version}`, aliasName, availability: 'profile', enabled: true };

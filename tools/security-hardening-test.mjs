@@ -164,6 +164,7 @@ function syncPackage(item) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: item.name, version: item.version, dsh: { bundle: {} } }));
   if (item.extraManifest) writeFileSync(join(dir, 'package.json'), JSON.stringify({ ...item.extraManifest, name: item.name, version: item.version }));
+  writeFileSync(join(dir, 'index.js'), `export const version = ${JSON.stringify(item.version)};\n`);
 }
 function seed(name, version, latest, source = `npm:${name}@${version}`) {
   const item = { name, version, latest, source, availability: 'profile', enabled: true };
@@ -370,6 +371,7 @@ try {
     body: {
       document: {
         format: 'dsh-updater/sync',
+        version: 1,
         plugins: [
           { name: 'sneak-file', spec: 'sneak-file@file:C:/Windows/win.ini' },
           { name: 'alias-import', spec: 'alias-import@npm:@scope/real@1.0.0' },

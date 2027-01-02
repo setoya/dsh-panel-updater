@@ -1,14 +1,14 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.5/docs/assets/readme-banner-en.svg" width="920" alt="dsh-panel-updater — Update with confidence. Keep a way back.">
+  <img src="https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.6/docs/assets/readme-banner-en.svg" width="920" alt="dsh-panel-updater — Update with confidence. Keep a way back.">
   <h1>dsh-panel-updater</h1>
   <p><strong>A sidebar updater for DeepSeek Harness: understand versions, dependencies and extensions — and keep a verified way back.</strong></p>
   <p>
-    <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.5/README.md">简体中文</a> · <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.5/README.en.md"><strong>English</strong></a>
+    <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.6/README.md">简体中文</a> · <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.6/README.en.md"><strong>English</strong></a>
   </p>
   <p>
     <a href="https://www.npmjs.com/package/dsh-panel-updater"><img src="https://img.shields.io/npm/v/dsh-panel-updater?style=flat-square&logo=npm&color=2563eb" alt="npm version"></a>
     <a href="https://github.com/setoya/dsh-panel-updater/releases/latest"><img src="https://img.shields.io/github/v/release/setoya/dsh-panel-updater?style=flat-square&label=release&color=8b5cf6" alt="GitHub release"></a>
-    <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.5/LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-red?style=flat-square" alt="MIT + NO CLAUDE License"></a>
+    <a href="https://github.com/setoya/dsh-panel-updater/blob/v1.2.6/LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-red?style=flat-square" alt="MIT + NO CLAUDE License"></a>
     <a href="https://github.com/setoya/dsh-panel-updater"><img src="https://img.shields.io/github/stars/setoya/dsh-panel-updater?style=flat-square&logo=github&label=stars&color=7c3aed" alt="GitHub stars"></a>
     <a href="https://dshopen.org/zh/plugins/dsh-panel-updater/"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fdshopen.polang.workers.dev%2Fbadge%2Fdsh-panel-updater.json&amp;style=flat-square" alt="dshopen plugin market"></a>
   </p>
@@ -18,7 +18,7 @@
 
 Once a profile has a dozen plugins, only three questions really matter: **what should be updated, why is something broken, and how do I get back if a change goes wrong?** The updater is built around those questions, with plugin-source management, cross-device migration and optional automation alongside them.
 
-> This page describes the plugin's current installation, features and boundaries. Release-specific changes, fixes and upgrade notes live in [GitHub Releases](https://github.com/setoya/dsh-panel-updater/releases). For interface illustrations, see the [preview gallery](https://github.com/setoya/dsh-panel-updater/blob/v1.2.5/docs/PREVIEWS.md).
+> This page describes the plugin's current installation, features and boundaries. Release-specific changes, fixes and upgrade notes live in [GitHub Releases](https://github.com/setoya/dsh-panel-updater/releases). For interface illustrations, see the [preview gallery](https://github.com/setoya/dsh-panel-updater/blob/v1.2.6/docs/PREVIEWS.md).
 
 ---
 
@@ -62,7 +62,8 @@ The header's batch upgrade applies only to other plugins; it does not include th
 ### Dependencies and extensions: inspect and repair
 
 - Distinguishes **required** from **optional peer dependencies**. A missing optional peer explains which extra features are limited instead of incorrectly reporting the plugin as broken.
-- Extension health comes from the Loader's actual fiber load result. A failed plugin expands into a concrete repair step: remount only its failed extensions, then recheck health. It does not reinstall the package or clear its data.
+- Extension health comes from the Loader's actual fiber load result. An installed but unselected plugin is marked “Disabled” instead of being misreported as loading. Every plugin row has its own pill switch in the last column to enable or disable the whole bundle directly; the status updates after each action and a required DSH restart is called out explicitly. On the desktop host, every notice that says a DSH restart is needed includes a **Restart DSH** button. The button asks a local helper to stop the app and start it again after the response has been sent; plain browser hosts do not expose this capability and do not show the button. A failed plugin expands into a concrete repair step: remount only its failed extensions, then recheck health. It does not reinstall the package or clear its data.
+- **Never call an unconfirmed result a success.** When a host timeout, cancellation or unknown result leaves a complete target version on disk, the row is marked “Unconfirmed” and offers “Recheck” plus “Roll back to the old version” when available, without automatically undoing the completed install. Missing package files or entry points are shown as “Incomplete install” with same-version “Reinstall”, rollback and recheck actions. Reinstall performs a real package installation; ordinary repair still only remounts extensions.
 - Missing required peers show the dependency, why it is missing and what it affects, with a copyable description for further help. “Install missing dependencies” appears only when the plugin market really offers a corresponding DSH package; an ordinary library is never presented as an installable plugin.
 
 ### Plugin sources, diagnosis and moving devices
@@ -78,11 +79,11 @@ The header's batch upgrade applies only to other plugins; it does not include th
 
 The panel works in DSH desktop and web interfaces and follows the host palette by default. Backgrounds, text, borders and accents prefer current theme tokens, with contrast-aware fallbacks when a host theme omits them. **Red, amber and green are reserved for error, warning and success semantics**, so a theme cannot turn a failure into an ambiguous accent color.
 
-Wide layouts stay in four columns; narrow ones fold into two compact lines. Sync codes, plugin sources and background check settings open in two focused sheets. Uninstall lives in one red header action that enters multi-select mode and requires confirmation; the updater never uninstalls itself.
+Wide layouts keep four data columns plus a dedicated switch column at the right; narrow layouts reflow the switch and status into a compact card. Sync codes, plugin sources and background check settings open in two focused sheets. Uninstall lives in one red header action that enters multi-select mode and requires confirmation; the updater never uninstalls itself.
 
-![Restore-point panel showing rollback and restore-point hints, with actions to restore or delete points](https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.5/docs/previews/v1.2.0-restore-points.png)
+![Restore-point panel showing rollback and restore-point hints, with actions to restore or delete points](https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.6/docs/previews/v1.2.0-restore-points.png)
 
-*Illustrations use a read-only fixture and fictional data; they are not live installation or runtime status. More states are shown in the [preview gallery](https://github.com/setoya/dsh-panel-updater/blob/v1.2.5/docs/PREVIEWS.md).*
+*Illustrations use a read-only fixture and fictional data; they are not live installation or runtime status. More states are shown in the [preview gallery](https://github.com/setoya/dsh-panel-updater/blob/v1.2.6/docs/PREVIEWS.md).*
 
 ---
 
@@ -142,16 +143,16 @@ Change these in the “Sync & checks” sheet at the top. They are stored in `<p
 - **An account snapshot is not a cloud service.** It stays on this machine. Use sync codes across devices, or put the snapshot in storage you already sync yourself.
 - **A restore point is not a system snapshot.** DSH's package manager remains the primary install path; checksum-verified files are used only when it fails to restore. That fallback covers the plugin package and the declaration files for that operation, not transactional rollback of other plugins or concurrent edits.
 
-Report security issues privately as described in [SECURITY.en.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.5/SECURITY.en.md). Do not put credentials, tokens or private machine details in a public issue.
+Report security issues privately as described in [SECURITY.en.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.6/SECURITY.en.md). Do not put credentials, tokens or private machine details in a public issue.
 
 ---
 
 ## Contributing
 
-Issues, ideas and code contributions are welcome. Read [CONTRIBUTING.en.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.5/CONTRIBUTING.en.md) before starting; it covers local verification, code conventions and the release process. For security reports, please use the private channel in [SECURITY.en.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.5/SECURITY.en.md) instead of a public issue.
+Issues, ideas and code contributions are welcome. Read [CONTRIBUTING.en.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.6/CONTRIBUTING.en.md) before starting; it covers local verification, code conventions and the release process. For security reports, please use the private channel in [SECURITY.en.md](https://github.com/setoya/dsh-panel-updater/blob/v1.2.6/SECURITY.en.md) instead of a public issue.
 
 Release-specific changes, fixes and upgrade notes are recorded in [GitHub Releases](https://github.com/setoya/dsh-panel-updater/releases).
 
 ## License
 
-[MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/setoya/dsh-panel-updater/blob/v1.2.5/LICENSE) © setoya
+[MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/setoya/dsh-panel-updater/blob/v1.2.6/LICENSE) © setoya

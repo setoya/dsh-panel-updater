@@ -7,9 +7,9 @@ import {
   createCheckpoint,
   deleteCheckpoint,
   installedMatchesCheckpoint,
-  restoreCheckpointFiles,
   verifyCheckpoint,
 } from '../lib/checkpoints.js';
+import { restoreCheckpointFiles } from '../lib/restore.js';
 import { internals } from '../lib/index.js';
 
 // Deterministic pseudo-random corpus: failures are reproducible from the seed.

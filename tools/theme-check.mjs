@@ -60,11 +60,11 @@ check('repair and upgrade buttons carry semantic foreground colours', /\.dsu-btn
 check('switch knob is an opaque literal', /\.dsu-switch\s+\.knob\s*\{[^}]*background:\s*#f5f6fa/.test(css));
 check('switch on-state uses the scoped accent', /\.dsu-switch\.on\s*\{[^}]*background:\s*var\(--dshu-accent\)/.test(css));
 
-// 6. The active list layout has four data columns and no per-row action track.
+// 6. The active list layout has four data columns plus a per-row enable switch.
 //    Its reflow is driven by the pane's own inline size, not the window width.
-check('wide rows use one shared checkbox plus four-column grid', /\.dshu-page \.dsu-row\s*\{[^}]*grid-template-columns:\s*20px\s+minmax\(0, 1\.57fr\)\s+minmax\(0, 0\.56fr\)\s+minmax\(0, 0\.77fr\)\s+minmax\(0, 1fr\)/.test(css));
-check('desktop-width rows keep four columns and compensate column spacing', /@container dsu-page \(min-width:\s*720px\)/.test(css) && /@container dsu-page \(min-width:\s*720px\) and \(max-width:\s*880px\)/.test(css));
-check('only truly narrow rows reflow by pane container into two compact lines', /@container dsu-page \(max-width:\s*719\.98px\)/.test(css) && /grid-template-areas:\s*'pick name status'\s*'pick health vers'/.test(css));
+check('wide rows keep four data columns and a fixed enable-switch column', /\.dshu-page \.dsu-row\s*\{[^}]*grid-template-columns:\s*20px\s+minmax\(0, 1\.57fr\)\s+minmax\(0, 0\.56fr\)\s+minmax\(0, 0\.77fr\)\s+minmax\(0, 1fr\)\s+96px/.test(css));
+check('desktop-width rows keep the switch column and compensate column spacing', /@container dsu-page \(min-width:\s*720px\)/.test(css) && /@container dsu-page \(min-width:\s*720px\) and \(max-width:\s*880px\)/.test(css));
+check('only truly narrow rows reflow by pane container with a visible switch', /@container dsu-page \(max-width:\s*719\.98px\)/.test(css) && /grid-template-areas:\s*'pick name power'\s*'pick health status'\s*'pick vers status'/.test(css));
 check('row hover and open states use scoped backgrounds', /\.dsu-item\.open\s*>\s*\.dsu-row\s*\{[^}]*background:\s*var\(--dshu-open\)/.test(css));
 
 // 7. Sheets are viewport-aware and offset below the Electron title bar.

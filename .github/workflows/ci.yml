@@ -10,27 +10,24 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         node: [20, 22]
+        include:
+          - os: windows-latest
+            node: 22
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - name: Syntax
-        run: |
-          node --check lib/index.js
-          node --check lib/checkpoints.js
-          node --check client.js
-      - name: Checkpoint safety and retention
-        run: node tools/checkpoints-test.mjs
-      - name: Updater lifecycle regression (isolated manager)
-        run: node tools/backend-test.mjs
-      - name: Host API capabilities and authentication compatibility
-        run: |
-          node tools/compatibility-test.mjs new
-          node tools/compatibility-test.mjs old
-      - name: Theme and UI contract
-        run: node tools/theme-check.mjs client.js
+      - name: Static architecture and generated-client checks
+        run: npm run check
+      - name: Full regression suite
+        run: npm test
+      - name: Publish file list
+        run: npm pack --dry-run

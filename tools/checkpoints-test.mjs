@@ -6,12 +6,12 @@ import {
   createCheckpoint,
   listCheckpoints,
   verifyCheckpoint,
-  restoreCheckpointFiles,
   deleteCheckpoint,
   setCheckpointStatus,
   installedMatchesCheckpoint,
   installedVersionOnDisk,
 } from '../lib/checkpoints.js';
+import { restoreCheckpointFiles } from '../lib/restore.js';
 
 const profile = mkdtempSync(join(tmpdir(), 'dshu-checkpoints-'));
 try {
@@ -20,7 +20,7 @@ try {
   writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@scope/demo', version: '1.2.3' }));
   writeFileSync(join(pkg, 'dist', 'index.js'), 'export const answer = 42;\n');
   writeFileSync(join(profile, 'package.json'), JSON.stringify({ dependencies: { '@scope/demo': '1.2.3' } }));
-  writeFileSync(join(profile, 'cordis.patch.yml'), '- id: example\n  disabled: false\n');
+  writeFileSync(join(profile, 'cordis.patch.yml'), "- id: example\n  name: '@scope/demo'\n  disabled: false\n");
   assert.equal(await installedVersionOnDisk(profile, '@scope/demo'), '1.2.3');
 
   const checkpoint = await createCheckpoint({
@@ -44,7 +44,7 @@ try {
   writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@scope/demo', version: '2.0.0' }));
   writeFileSync(join(pkg, 'dist', 'index.js'), 'throw new Error("broken update");\n');
   writeFileSync(join(profile, 'package.json'), JSON.stringify({ dependencies: { '@scope/demo': '2.0.0' } }));
-  writeFileSync(join(profile, 'cordis.patch.yml'), '- id: example\n  disabled: true\n');
+  writeFileSync(join(profile, 'cordis.patch.yml'), "- id: example\n  name: '@scope/demo'\n  disabled: true\n");
 
   // A damaged backup is rejected before touching the installed version.
   const backup = join(profile, 'dsh-updater-checkpoints', checkpoint.id, 'package', 'dist', 'index.js');

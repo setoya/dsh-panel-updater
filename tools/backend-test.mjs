@@ -7,6 +7,7 @@ import { join } from 'node:path';
 const profile = mkdtempSync(join(tmpdir(), 'dshu-v113-'));
 process.env.DSH_PROFILE_DIR = profile;
 const realFetch = globalThis.fetch;
+const githubUrls = [];
 const bundleManifest = () => ({ dsh: { bundle: {} }, name: 'fixture', version: '1.0.0' });
 const npmArchiveLatest = new Map([
   ['zeta-archive', '1.0.0'],
@@ -45,6 +46,37 @@ globalThis.fetch = async (url, options) => {
     const manifest = { ...bundleManifest(), name: 'dsh-panel-updater', version: '1.1.3', repository: 'https://github.com/setoya/dsh-panel-updater' };
     return new Response(JSON.stringify(manifest), { status: 200, headers: { 'content-type': 'application/json' } });
   }
+  if (/^https:\/\/(api\.github\.com|github\.com|release-assets\.githubusercontent\.com|objects\.githubusercontent\.com)\//.test(String(url))) {
+    githubUrls.push(String(url));
+  }
+  const ghLatest = /^https:\/\/api\.github\.com\/repos\/itest\/(api-first|browser-fallback)\/releases\/latest$/.exec(String(url));
+  if (ghLatest) {
+    const repo = ghLatest[1];
+    return new Response(JSON.stringify({
+      tag_name: 'v1.1.0',
+      assets: [{
+        name: `${repo}-1.1.0.tgz`,
+        url: `https://api.github.com/repos/itest/${repo}/releases/assets/${repo === 'api-first' ? 501 : 502}`,
+        browser_download_url: `https://github.com/itest/${repo}/releases/download/v1.1.0/${repo}-1.1.0.tgz`,
+        size: 4,
+      }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+  if (String(url) === 'https://api.github.com/repos/itest/api-first/releases/assets/501') {
+    return new Response(null, { status: 302, headers: { location: 'https://release-assets.githubusercontent.com/itest/501' } });
+  }
+  if (String(url) === 'https://release-assets.githubusercontent.com/itest/501') {
+    return new Response(Buffer.from('tgz1'), { status: 200 });
+  }
+  if (String(url) === 'https://api.github.com/repos/itest/browser-fallback/releases/assets/502') {
+    return new Response('{"message":"unavailable"}', { status: 404, headers: { 'content-type': 'application/json' } });
+  }
+  if (String(url) === 'https://github.com/itest/browser-fallback/releases/download/v1.1.0/browser-fallback-1.1.0.tgz') {
+    return new Response(null, { status: 302, headers: { location: 'https://objects.githubusercontent.com/itest/502' } });
+  }
+  if (String(url) === 'https://objects.githubusercontent.com/itest/502') {
+    return new Response(Buffer.from('tgz2'), { status: 200 });
+  }
   return realFetch(url, options);
 };
 writeFileSync(
@@ -52,16 +84,23 @@ writeFileSync(
   JSON.stringify({ autoCheck: false, autoUpdate: false, checkOnStartup: false, intervalMinutes: 120, ignored: [], ignoredVersions: [] }),
 );
 
-const { apply, internals } = await import(new URL('../lib/index.js', import.meta.url).href);
+const {
+  apply,
+  internals,
+  trustedGithubAssetApiUrl,
+  fetchGithubReleaseAsset,
+} = await import(new URL('../lib/index.js', import.meta.url).href);
 const routes = new Map();
 const calls = [];
 const state = new Map();
 const latestByName = new Map();
 let failInstallOnce = null;
+let externalDuringUpdate = null;
 function syncPackage(item) {
   const dir = join(profile, 'node_modules', ...item.name.split('/'));
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: item.name, version: item.version, dsh: { bundle: {} } }));
+  writeFileSync(join(dir, 'index.js'), `export const version = ${JSON.stringify(item.version)};\n`);
 }
 function seed(name, version, latest, aliasName = null) {
   const item = { name, version, latest, source: `npm:${aliasName ?? name}@${version}`, aliasName, availability: 'profile', enabled: true };
@@ -81,6 +120,23 @@ function seedArchive(name, version, latest) {
   };
   state.set(name, item);
   syncPackage(item);
+}
+function seedGithub(name, version, owner, repo) {
+  const item = {
+    name,
+    version,
+    latest: version,
+    source: `file:C:/fixture/${name}`,
+    aliasName: null,
+    availability: 'profile',
+    enabled: true,
+  };
+  state.set(name, item);
+  syncPackage(item);
+  const manifestFile = join(profile, 'node_modules', ...name.split('/'), 'package.json');
+  const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
+  manifest.repository = `https://github.com/${owner}/${repo}`;
+  writeFileSync(manifestFile, JSON.stringify(manifest));
 }
 seed('alpha', '1.0.0', '1.1.0');
 seed('beta', '2.0.0', '2.1.0');
@@ -108,6 +164,23 @@ const manager = {
     bundle.version = version;
     bundle.source = `npm:${bundle.aliasName ?? name}@${version}`;
     syncPackage(bundle);
+    if (externalDuringUpdate?.name === name) {
+      // Another updater finishes while this install is still in flight. The
+      // Host reports the failure of our older attempt, but the disk is ahead.
+      const external = externalDuringUpdate;
+      externalDuringUpdate = null;
+      const fresh = {
+        name,
+        version: external.version,
+        latest: external.version,
+        source: `npm:${bundle.aliasName ?? name}@${external.version}`,
+        aliasName: bundle.aliasName,
+        availability: 'profile',
+        enabled: true,
+      };
+      state.set(name, fresh);
+      syncPackage(fresh);
+    }
     return { result: { application: 'applied' } };
   },
   async removeBundle(name) {
@@ -122,6 +195,18 @@ const manager = {
     if (failInstallOnce === spec) {
       failInstallOnce = null;
       return { application: 'failed', error: { code: 'fixture-install-failed' } };
+    }
+    if (/^file:/i.test(String(spec))) {
+      const leaf = String(spec).split(/[\\/]/).pop();
+      const match = /^dsh-updater-(.+)-(\d[^/]*?)\.tgz$/.exec(leaf);
+      assert.ok(match, `fake installBundle received unexpected tarball: ${spec}`);
+      const existing = [...state.values()].find(
+        (item) => item.name.replace(/[^a-z0-9._-]/gi, '_') === match[1],
+      );
+      assert.ok(existing, `fake installBundle received tarball for an unknown plugin: ${spec}`);
+      existing.version = match[2].replace(/^v(?=\d)/i, '');
+      syncPackage(existing);
+      return { application: 'applied' };
     }
     if (/^https:\/\//i.test(spec)) {
       const parsed = new URL(spec);
@@ -147,12 +232,18 @@ const manager = {
     syncPackage(item);
     return { application: 'applied' };
   },
-  async setBundleEnabled() { return { application: 'applied' }; },
+  async setBundleEnabled(name, enabled) {
+    calls.push(['setBundleEnabled', name, enabled]);
+    const bundle = state.get(name);
+    if (!bundle) return { application: 'failed', error: { code: 'missing' } };
+    bundle.enabled = enabled === true;
+    return { application: 'applied' };
+  },
   async setPluginEnabled() { return { application: 'applied' }; },
 };
 
 const connection = { admit: () => ({}) };
-const services = { pluginManager: manager, connection };
+const services = { pluginManager: manager, connection, profileContext: { runtimeVersion: '0.4.0-rc.1' } };
 const ctx = {
   get: (name) => services[name],
   inject: (names, callback) => {
@@ -542,19 +633,22 @@ try {
   assert.ok(finished.upgradeAll.items.length >= pendingNames.length - 1);
   for (const name of pendingNames.slice(1)) assert.equal(state.get(name).version, '1.1.0', `${name} updated by the next batch`);
 
-  // 17. A Host cancellation is a failure, never an "updated" row or history entry.
+  // 17. A Host cancellation after another updater completed the target is a
+  // failure verdict, never an "updated" row or history entry — and must not
+  // overwrite the complete target with an automatic rollback.
   seed('lambda', '1.0.0', '1.1.0');
   res = await call('/api/dsh-updater/check', {});
   assert.equal(row(res.body.report, 'lambda').to, '1.1.0');
   nextUpdateFault = { name: 'lambda', kind: 'cancelled' };
   out = await action('lambda', 'upgrade');
   assert.equal(out.action.ok, false, JSON.stringify(out.action));
-  assert.equal(out.action.status, 'failed-restored', JSON.stringify(out.action));
+  assert.equal(out.action.status, 'failed', JSON.stringify(out.action));
   assert.match(out.action.error, /取消/);
-  assert.equal(state.get('lambda').version, '1.0.0');
+  assert.match(out.action.error, /已保留/);
+  assert.equal(state.get('lambda').version, '1.1.0');
   assert.equal(row(out.report, 'lambda').status, 'failed');
-  assert.equal(row(out.report, 'lambda').note, 'update-failed-restored');
-  assert.equal(row(out.report, 'lambda').restorePoints[0].status, 'restored');
+  assert.equal(row(out.report, 'lambda').note, 'update-failed-preserved');
+  assert.equal(row(out.report, 'lambda').restorePoints[0].status, 'ready');
   assert.equal(
     JSON.parse(readFileSync(historyFile, 'utf8')).some((entry) => entry.name === 'lambda' && entry.to === '1.1.0' && !entry.rolledBackAt),
     false,
@@ -1028,7 +1122,254 @@ try {
   assert.deepEqual(out.report.settings.ignoredChecks, []);
   assert.equal(row(out.report, privateName).note, 'not-updatable');
 
-  console.log('PASS backend 31 scenarios: compatibility, holds, alias, history guards, verified restore points, failed-update recovery, manual restore, physical fallback, verified batch recovery, cooperative cancel, cancellation semantics, damaged-install recovery, declaration drift, history backup, protected oldest restore point, serialized check/source retries, live-task route guards, malformed source lists, incompatible refusals, bucket counts, restore history retention, interrupted staging cleanup, batch incompatible skips, npm archive URL validation/current checking, guarded replacement and rollback, original-URL rollback on failure, archive batch upgrade and background auto-update, unverified-state ignore and restore');
+  // 32. GitHub release asset download: REST asset API first, browser fallback
+  // second, with the GitHub-only redirect allowlist enforced on every hop.
+  const apiAsset = {
+    name: 'api-first-1.1.0.tgz',
+    url: 'https://github.com/itest/api-first/releases/download/v1.1.0/api-first-1.1.0.tgz',
+    apiUrl: 'https://api.github.com/repos/itest/api-first/releases/assets/501',
+    size: 4,
+  };
+  assert.equal(trustedGithubAssetApiUrl(apiAsset.apiUrl, 'itest', 'api-first'), true);
+  assert.equal(trustedGithubAssetApiUrl(apiAsset.apiUrl, 'other', 'api-first'), false);
+  assert.equal(trustedGithubAssetApiUrl(apiAsset.apiUrl, 'itest', 'other'), false);
+  assert.equal(trustedGithubAssetApiUrl('http://api.github.com/repos/itest/api-first/releases/assets/501', 'itest', 'api-first'), false);
+  assert.equal(trustedGithubAssetApiUrl('https://api.github.com/repos/itest/api-first/releases/assets/501?x=1', 'itest', 'api-first'), false);
+  assert.equal(trustedGithubAssetApiUrl('https://api.github.com/repos/itest/api-first/releases/assets/not-a-number', 'itest', 'api-first'), false);
+  assert.equal(trustedGithubAssetApiUrl('https://api.github.com/repos/itest/api-first/releases/assets/501#x', 'itest', 'api-first'), false);
+  const apiSeen = [];
+  const apiFetch = async (url, options = {}) => {
+    apiSeen.push(String(url));
+    if (String(url) === apiAsset.apiUrl) {
+      assert.equal(options.headers?.accept, 'application/octet-stream');
+      return new Response(null, { status: 302, headers: { location: 'https://release-assets.githubusercontent.com/unit/501' } });
+    }
+    if (String(url) === 'https://release-assets.githubusercontent.com/unit/501') {
+      return new Response(Buffer.from('tgz-api'), { status: 200 });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  let fetched = await fetchGithubReleaseAsset(apiAsset, 'itest', 'api-first', apiFetch);
+  assert.equal(fetched.via, 'asset-api');
+  assert.equal(fetched.bytes.toString(), 'tgz-api');
+  assert.deepEqual(apiSeen, [apiAsset.apiUrl, 'https://release-assets.githubusercontent.com/unit/501']);
+
+  const fallbackSeen = [];
+  const fallbackFetch = async (url) => {
+    fallbackSeen.push(String(url));
+    if (String(url) === apiAsset.apiUrl) return new Response('{}', { status: 404 });
+    if (String(url) === apiAsset.url) {
+      return new Response(null, { status: 302, headers: { location: 'https://objects.githubusercontent.com/unit/501' } });
+    }
+    if (String(url) === 'https://objects.githubusercontent.com/unit/501') {
+      return new Response(Buffer.from('tgz-page'), { status: 200 });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  fetched = await fetchGithubReleaseAsset(apiAsset, 'itest', 'api-first', fallbackFetch);
+  assert.equal(fetched.via, 'release-page');
+  assert.equal(fetched.bytes.toString(), 'tgz-page');
+  assert.deepEqual(fallbackSeen.slice(0, 3), [
+    apiAsset.apiUrl,
+    apiAsset.url,
+    'https://objects.githubusercontent.com/unit/501',
+  ]);
+  await assert.rejects(
+    fetchGithubReleaseAsset(apiAsset, 'itest', 'api-first', async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/asset.tgz' } })),
+    /release download was redirected away from GitHub/,
+  );
+  await assert.rejects(
+    fetchGithubReleaseAsset(apiAsset, 'itest', 'api-first', async (url) => (
+      String(url) === apiAsset.apiUrl
+        ? new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+        : new Response('not found', { status: 404 })
+    )),
+    /JSON instead of the package/,
+  );
+  await assert.rejects(
+    fetchGithubReleaseAsset({ ...apiAsset, url: 'https://evil.example/api-first-1.1.0.tgz' }, 'itest', 'api-first', async () => {
+      throw new Error('offline');
+    }),
+    /not hosted by GitHub/,
+  );
+  await assert.rejects(
+    fetchGithubReleaseAsset(apiAsset, 'itest', 'api-first', async () => new Response('x', { status: 200, headers: { 'content-length': String(81 * 1024 * 1024) } })),
+    /too large/,
+  );
+
+  // 33. A manual GitHub upgrade downloads through the asset API, and still uses
+  // the browser asset URL when the API endpoint fails.
+  await call('/api/dsh-updater/settings', { autoUpdate: false });
+  state.clear();
+  seedGithub('github-api-first', '1.0.0', 'itest', 'api-first');
+  res = await call('/api/dsh-updater/check', {});
+  let ghRow = row(res.body.report, 'github-api-first');
+  assert.equal(ghRow.source, 'github:itest/api-first');
+  assert.equal(ghRow.to, '1.1.0');
+  githubUrls.length = 0;
+  mark = calls.length;
+  out = await action('github-api-first', 'upgrade');
+  assert.equal(out.action.ok, true, JSON.stringify(out.action));
+  assert.equal(out.action.status, 'updated');
+  assert.equal(state.get('github-api-first').version, '1.1.0');
+  assert.ok(calls.slice(mark).some(([kind, spec]) => kind === 'installBundle' && /^file:.*dsh-updater-github-api-first-1\.1\.0\.tgz$/.test(spec)));
+  assert.ok(githubUrls.includes('https://api.github.com/repos/itest/api-first/releases/assets/501'));
+  assert.ok(githubUrls.includes('https://release-assets.githubusercontent.com/itest/501'));
+  assert.equal(githubUrls.includes('https://github.com/itest/api-first/releases/download/v1.1.0/api-first-1.1.0.tgz'), false);
+
+  seedGithub('github-browser', '1.0.0', 'itest', 'browser-fallback');
+  res = await call('/api/dsh-updater/check', {});
+  ghRow = row(res.body.report, 'github-browser');
+  assert.equal(ghRow.source, 'github:itest/browser-fallback');
+  assert.equal(ghRow.to, '1.1.0');
+  githubUrls.length = 0;
+  out = await action('github-browser', 'upgrade');
+  assert.equal(out.action.ok, true, JSON.stringify(out.action));
+  assert.equal(out.action.status, 'updated');
+  assert.equal(state.get('github-browser').version, '1.1.0');
+  assert.ok(githubUrls.includes('https://api.github.com/repos/itest/browser-fallback/releases/assets/502'));
+  assert.ok(githubUrls.includes('https://github.com/itest/browser-fallback/releases/download/v1.1.0/browser-fallback-1.1.0.tgz'));
+  assert.ok(githubUrls.includes('https://objects.githubusercontent.com/itest/502'));
+
+  // 34. A stale listBundles() snapshot must not refuse a checkpoint or install
+  // over a version that another updater already reached.
+  await call('/api/dsh-updater/settings', { autoUpdate: true });
+  state.clear();
+  seed('stale-auto', '0.5.235', '0.5.237');
+  syncPackage({ name: 'stale-auto', version: '0.5.237' });
+  mark = calls.length;
+  res = await call('/api/dsh-updater/check', {});
+  let staleRow = row(res.body.report, 'stale-auto');
+  assert.equal(staleRow.from, '0.5.237');
+  assert.equal(staleRow.to, '0.5.237');
+  assert.equal(staleRow.status, 'current');
+  assert.equal(staleRow.note, 'updated-externally');
+  assert.equal(calls.slice(mark).some(([kind, name]) => kind === 'updateBundle' && name === 'stale-auto'), false);
+  assert.equal(res.body.report.errors.some((error) => /不一致/.test(error.message ?? '')), false);
+  assert.equal(state.get('stale-auto').version, '0.5.235', 'fixture still models a stale snapshot');
+
+  await call('/api/dsh-updater/settings', { autoUpdate: false });
+  mark = calls.length;
+  out = await action('stale-auto', 'upgrade');
+  assert.equal(out.action.ok, true, JSON.stringify(out.action));
+  assert.equal(out.action.status, 'current');
+  assert.equal(out.action.version, '0.5.237');
+  assert.equal(calls.slice(mark).some(([kind, name]) => kind === 'updateBundle' && name === 'stale-auto'), false);
+  assert.equal(row(out.report, 'stale-auto').note, 'updated-externally');
+  assert.equal(row(out.report, 'stale-auto').from, '0.5.237');
+
+  // 35. When an external updater installs a newer version while our install
+  // fails, the old checkpoint must not roll that newer version back.
+  state.clear();
+  seed('race-forward', '1.0.0', '1.1.0');
+  res = await call('/api/dsh-updater/check', {});
+  assert.equal(row(res.body.report, 'race-forward').to, '1.1.0');
+  externalDuringUpdate = { name: 'race-forward', version: '1.2.0' };
+  nextUpdateFault = { name: 'race-forward', kind: 'failed' };
+  mark = calls.length;
+  out = await action('race-forward', 'upgrade');
+  assert.equal(out.action.ok, true, JSON.stringify(out.action));
+  assert.equal(out.action.status, 'current');
+  assert.equal(out.action.version, '1.2.0');
+  assert.equal(state.get('race-forward').version, '1.2.0');
+  assert.equal(row(out.report, 'race-forward').status, 'current');
+  assert.equal(row(out.report, 'race-forward').to, '1.2.0');
+  assert.equal(row(out.report, 'race-forward').note, 'updated-externally');
+  assert.equal(calls.slice(mark).some(([kind, name]) => kind === 'removeBundle' && name === 'race-forward'), false);
+
+  // 36. Batch upgrade reconciles a stale row.to with the manifest already on
+  // disk instead of downgrading the package.
+  state.clear();
+  seed('batch-stale', '1.0.0', '1.1.0');
+  res = await call('/api/dsh-updater/check', {});
+  assert.equal(row(res.body.report, 'batch-stale').to, '1.1.0');
+  syncPackage({ name: 'batch-stale', version: '1.1.0' });
+  mark = calls.length;
+  started = await call('/api/dsh-updater/upgrade-all', {});
+  assert.equal(started.status, 202);
+  finished = null;
+  for (let tries = 0; tries < 400; tries += 1) {
+    const status = await call('/api/dsh-updater/status');
+    if (status.body.report.upgradeAll?.finishedAt) {
+      finished = status.body.report;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.ok(finished, 'stale batch settles');
+  let batchItem = finished.upgradeAll.items.find((item) => item.name === 'batch-stale');
+  assert.equal(batchItem?.status, 'current', JSON.stringify(finished.upgradeAll.items));
+  assert.equal(batchItem?.to, '1.1.0');
+  assert.equal(calls.slice(mark).some(([kind, name]) => kind === 'updateBundle' && name === 'batch-stale'), false);
+  assert.equal(row(finished, 'batch-stale').note, 'updated-externally');
+  assert.equal(row(finished, 'batch-stale').from, '1.1.0');
+
+  // 37. The same external-ahead protection applies inside a batch failure.
+  state.clear();
+  seed('batch-race', '1.0.0', '1.1.0');
+  res = await call('/api/dsh-updater/check', {});
+  assert.equal(row(res.body.report, 'batch-race').to, '1.1.0');
+  externalDuringUpdate = { name: 'batch-race', version: '1.2.0' };
+  nextUpdateFault = { name: 'batch-race', kind: 'failed' };
+  mark = calls.length;
+  started = await call('/api/dsh-updater/upgrade-all', {});
+  assert.equal(started.status, 202);
+  finished = null;
+  for (let tries = 0; tries < 400; tries += 1) {
+    const status = await call('/api/dsh-updater/status');
+    if (status.body.report.upgradeAll?.finishedAt) {
+      finished = status.body.report;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.ok(finished, 'external-ahead batch settles');
+  batchItem = finished.upgradeAll.items.find((item) => item.name === 'batch-race');
+  assert.equal(batchItem?.status, 'current', JSON.stringify(finished.upgradeAll.items));
+  assert.equal(batchItem?.to, '1.2.0');
+  assert.equal(state.get('batch-race').version, '1.2.0');
+  assert.equal(row(finished, 'batch-race').note, 'updated-externally');
+  assert.equal(calls.slice(mark).some(([kind, name]) => kind === 'removeBundle' && name === 'batch-race'), false);
+
+  // 38. Background auto-update follows the same rule after an external install.
+  await call('/api/dsh-updater/settings', { autoUpdate: true });
+  state.clear();
+  seed('auto-race', '1.0.0', '1.1.0');
+  externalDuringUpdate = { name: 'auto-race', version: '1.2.0' };
+  nextUpdateFault = { name: 'auto-race', kind: 'failed' };
+  res = await call('/api/dsh-updater/check', {});
+  const autoRow = row(res.body.report, 'auto-race');
+  assert.equal(autoRow.status, 'current');
+  assert.equal(autoRow.to, '1.2.0');
+  assert.equal(autoRow.note, 'updated-externally');
+  assert.equal(state.get('auto-race').version, '1.2.0');
+  assert.equal(res.body.report.errors.some((error) => /auto-race/.test(error.message ?? '')), false);
+  await call('/api/dsh-updater/settings', { autoUpdate: false });
+
+  // 39. Every profile bundle can be disabled and enabled through the switch.
+  state.clear();
+  seed('toggle-me', '1.0.0', '1.0.0');
+  res = await call('/api/dsh-updater/check', {});
+  assert.equal(row(res.body.report, 'toggle-me').enabled, true);
+  mark = calls.length;
+  let toggled = await action('toggle-me', 'set-enabled', { enabled: false });
+  assert.equal(toggled.action.ok, true, JSON.stringify(toggled.action));
+  assert.equal(toggled.action.status, 'disabled');
+  assert.equal(toggled.action.enabled, false);
+  assert.equal(state.get('toggle-me').enabled, false);
+  assert.equal(row(toggled.report, 'toggle-me').enabled, false);
+  assert.equal(calls.slice(mark).some(([kind, name, enabled]) => kind === 'setBundleEnabled' && name === 'toggle-me' && enabled === false), true);
+  toggled = await action('toggle-me', 'set-enabled', { enabled: true });
+  assert.equal(toggled.action.ok, true, JSON.stringify(toggled.action));
+  assert.equal(toggled.action.status, 'enabled');
+  assert.equal(toggled.action.enabled, true);
+  assert.equal(state.get('toggle-me').enabled, true);
+  assert.equal(row(toggled.report, 'toggle-me').enabled, true);
+  const invalidToggle = await action('toggle-me', 'set-enabled', { enabled: 'no' });
+  assert.equal(invalidToggle.action.ok, false);
+  assert.equal(invalidToggle.action.status, 'invalid-request');
+
+  console.log('PASS backend 39 scenarios: compatibility, holds, alias, history guards, verified restore points, failed-update recovery, manual restore, physical fallback, verified batch recovery, cooperative cancel, cancellation semantics, damaged-install recovery, declaration drift, history backup, protected oldest restore point, serialized check/source retries, live-task route guards, malformed source lists, incompatible refusals, bucket counts, restore history retention, interrupted staging cleanup, batch incompatible skips, npm archive URL validation/current checking, guarded replacement and rollback, original-URL rollback on failure, archive batch upgrade and background auto-update, unverified-state ignore and restore, GitHub release asset API fallback, stale snapshot reconciliation, external-ahead no rollback, plugin enable switch');
 } finally {
   globalThis.fetch = realFetch;
   rmSync(profile, { recursive: true, force: true });
