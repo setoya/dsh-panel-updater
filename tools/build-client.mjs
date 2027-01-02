@@ -195,7 +195,9 @@ if (process.argv.includes('--check')) {
   }
   if (!existsSync(OUT)) fail('client.js is missing (run: node tools/build-client.mjs)');
   if (!lstatSync(OUT).isFile()) fail('client.js must be a regular file (not a directory or symlink)');
-  const disk = readFileSync(OUT, 'utf8');
+  let disk = readFileSync(OUT, 'utf8');
+  if (disk.charCodeAt(0) === 0xfeff) disk = disk.slice(1);
+  disk = disk.replace(/\r\n/g, '\n');
   if (disk !== output) {
     const max = Math.min(disk.length, output.length);
     let index = 0;
