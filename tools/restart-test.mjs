@@ -28,19 +28,24 @@ assert.equal(clean.DSH_WEB_URL, undefined);
 assert.equal(clean.DSH_PROFILE, undefined);
 assert.equal(clean.ELECTRON_RUN_AS_NODE, undefined);
 
-const baseEnv = { ELECTRON_RUN_AS_NODE: '1', DSH_NODE_EXECUTABLE: process.execPath };
-const plan = desktopRestartPlan({ env: baseEnv, pid: 1200, ppid: 1100, fileExists: () => true });
+const baseEnv = { ELECTRON_RUN_AS_NODE: '1' };
+const plan = desktopRestartPlan({ env: baseEnv, pid: 1200, ppid: 1100, isElectron: true, fileExists: () => true });
 assert.equal(plan.hostPid, 1200);
 assert.equal(plan.mainPid, 1100);
 assert.equal(plan.executable, process.execPath);
 assert.equal(plan.cwd, dirname(process.execPath));
 assert.equal(Object.isFrozen(plan), true);
-// Desktop 0.4 can launch the host without ELECTRON_RUN_AS_NODE; the matching
-// Electron executable and its child host PID still identify a desktop launch.
-assert.equal(desktopRestartPlan({ env: { ...baseEnv, ELECTRON_RUN_AS_NODE: '' }, pid: 1200, ppid: 1100, fileExists: () => true })?.mainPid, 1100);
-assert.equal(desktopRestartPlan({ env: { DSH_NODE_EXECUTABLE: 'C:/other/node.exe' }, pid: 1200, ppid: 1100, fileExists: () => true }), null);
-assert.equal(desktopRestartPlan({ env: baseEnv, pid: 1200, ppid: 1200, fileExists: () => true }), null);
-assert.equal(desktopRestartPlan({ env: { ...baseEnv, DSH_NODE_EXECUTABLE: 'x' }, pid: 1200, ppid: 1100, fileExists: () => false }), null);
+// DSH exposes DSH_NODE_EXECUTABLE to shell tools, but the Host process itself
+// receives the Electron executable as process.execPath. The fallback is what
+// makes restart available in the real Desktop Host.
+assert.equal(plan.executable, process.execPath);
+assert.equal(desktopRestartPlan({ env: { DSH_NODE_EXECUTABLE: process.execPath }, pid: 1200, ppid: 1100, isElectron: true, fileExists: () => true })?.executable, process.execPath);
+// Do not let an inherited shell variable point the restart at another binary.
+assert.equal(desktopRestartPlan({ env: { DSH_NODE_EXECUTABLE: 'C:/other/node.exe' }, pid: 1200, ppid: 1100, isElectron: true, fileExists: () => true }), null);
+// A plain Node/web Host has no Electron runtime and cannot relaunch Desktop.
+assert.equal(desktopRestartPlan({ env: baseEnv, pid: 1200, ppid: 1100, isElectron: false, fileExists: () => true }), null);
+assert.equal(desktopRestartPlan({ env: baseEnv, pid: 1200, ppid: 1200, isElectron: true, fileExists: () => true }), null);
+assert.equal(desktopRestartPlan({ env: baseEnv, pid: 1200, ppid: 1100, isElectron: true, fileExists: () => false }), null);
 
 const fakeChild = () => {
   const child = new EventEmitter();
