@@ -1,3 +1,5 @@
+> 友情链接：[LINUX DO](https://linux.do/) · 本项目认可并链接 LINUX DO 社区。
+
 <div align="center">
   <img src="https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.6/docs/assets/readme-banner.svg" width="920" alt="dsh-panel-updater — 该更新的更新，该保留的保留。">
   <h1>dsh-panel-updater</h1>

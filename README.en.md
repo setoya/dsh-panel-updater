@@ -1,3 +1,5 @@
+> Friend link: [LINUX DO](https://linux.do/) · This project acknowledges and links to the LINUX DO community.
+
 <div align="center">
   <img src="https://raw.githubusercontent.com/setoya/dsh-panel-updater/v1.2.6/docs/assets/readme-banner-en.svg" width="920" alt="dsh-panel-updater — Update with confidence. Keep a way back.">
   <h1>dsh-panel-updater</h1>
